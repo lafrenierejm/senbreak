@@ -95,18 +95,19 @@ pub fn main(init: std.process.Init) !u8 {
     const cwd = std.Io.Dir.cwd();
     const file_size_limit = std.Io.Limit.limited(max_file_size);
 
-    const futures = try gpa.alloc(std.Io.Future(FileOutcome), opts.paths.len);
+    const paths = try files.dedupeByFile(io, arena, cwd, opts.paths);
+    const futures = try gpa.alloc(std.Io.Future(FileOutcome), paths.len);
     defer gpa.free(futures);
 
     // Each file is read, parsed, and analyzed independently, so let the Io
     // implementation overlap their I/O instead of processing sequentially.
-    for (opts.paths, futures) |path, *future| {
+    for (paths, futures) |path, *future| {
         future.* = std.Io.async(io, processFile, .{ io, gpa, cwd, path, opts.fix, opts.escape, file_size_limit });
     }
 
     var any_failed = false;
     var any_found = false;
-    for (opts.paths, futures) |path, *future| {
+    for (paths, futures) |path, *future| {
         switch (future.await(io)) {
             .err => |err| {
                 std.debug.print("{s}: {t}\n", .{ path, err });

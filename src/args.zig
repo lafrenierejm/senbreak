@@ -76,10 +76,9 @@ pub const ParseOutcome = union(enum) {
 /// `--`, an argument starting with `-` that isn't a recognized flag is
 /// rejected rather than silently read as a path.
 ///
-/// A path repeated in `args` is silently deduplicated (first occurrence
-/// wins, order preserved). `--fix` reads and rewrites each path from its
-/// own concurrently running task, so processing the same path twice would
-/// race a read against a write to that file.
+/// A path repeated verbatim in `args` is silently deduplicated (first
+/// occurrence wins, order preserved). Different spellings of one file are
+/// deduplicated later, by `dedupeByFile`.
 pub fn parseArgs(allocator: std.mem.Allocator, args: []const []const u8) !ParseOutcome {
     var fix = false;
     var exit_zero = false;

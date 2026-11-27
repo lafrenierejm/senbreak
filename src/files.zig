@@ -55,6 +55,24 @@ pub fn writeFileAtomic(
     try cwd.rename(tmp_path, cwd, path, io);
 }
 
+/// Drop every path that names the same file as an earlier one, e.g.
+/// `./a.md` after `a.md`, or a symlink after its target (first occurrence
+/// wins, order preserved). `--fix` reads and rewrites each path from its own
+/// concurrently running task, so processing one file twice would race a
+/// read against a write to it. A path that can't be resolved is kept as is,
+/// so its error is still reported when it's processed.
+pub fn dedupeByFile(io: std.Io, allocator: std.mem.Allocator, cwd: std.Io.Dir, paths: []const []const u8) ![]const []const u8 {
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    var unique: std.ArrayListUnmanaged([]const u8) = .empty;
+    for (paths) |path| {
+        const key = resolvePath(io, allocator, cwd, path) catch path;
+        const entry = try seen.getOrPut(allocator, key);
+        if (entry.found_existing) continue;
+        try unique.append(allocator, path);
+    }
+    return unique.toOwnedSlice(allocator);
+}
+
 /// Resolve symlinks in `path`, so a fix is written to the file a link
 /// points to instead of replacing the link. Falls back to `path` itself
 /// where the platform can't resolve paths.
@@ -93,4 +111,22 @@ test "resolvePath: a symlink resolves to its target" {
     try tmp.dir.symLink(io, "target.md", "link.md", .{});
     const resolved = try resolvePath(io, arena.allocator(), tmp.dir, "link.md");
     try std.testing.expectEqualStrings("target.md", std.fs.path.basename(resolved));
+}
+
+test "dedupeByFile: different spellings of one file are processed once" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "x" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "b.md", .data = "x" });
+    try tmp.dir.symLink(io, "a.md", "link.md", .{});
+    const unique = try dedupeByFile(io, arena.allocator(), tmp.dir, &.{ "a.md", "./a.md", "b.md", "link.md", "missing.md" });
+    try std.testing.expectEqual(@as(usize, 3), unique.len);
+    try std.testing.expectEqualStrings("a.md", unique[0]);
+    try std.testing.expectEqualStrings("b.md", unique[1]);
+    try std.testing.expectEqualStrings("missing.md", unique[2]);
 }
