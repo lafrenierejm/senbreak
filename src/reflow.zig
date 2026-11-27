@@ -45,6 +45,10 @@ pub const Options = struct {
 ///
 /// A boundary is only reported if breaking the line there leaves the
 /// rendered document unchanged; see `keepRenderPreserving`.
+///
+/// Front matter (see `frontMatterEnd`) isn't Markdown, but markz parses it
+/// as if it were, e.g. a YAML block as a paragraph. Any top-level block that
+/// starts inside it is skipped.
 pub fn analyze(allocator: std.mem.Allocator, doc: *const markz.Document, options: Options) !AnalyzeResult {
     var candidates: std.ArrayListUnmanaged(Insertion) = .empty;
     defer candidates.deinit(allocator);
@@ -52,9 +56,56 @@ pub fn analyze(allocator: std.mem.Allocator, doc: *const markz.Document, options
     defer events_buf.deinit(allocator);
     var cursor: usize = 0;
 
-    try walkBlock(allocator, doc, doc.root, &cursor, &candidates, &events_buf, true, true);
+    const front_matter_end = frontMatterEnd(doc.source);
+    var child = doc.root.first_child;
+    while (child) |c| : (child = c.next) {
+        if (c.source.start < front_matter_end) {
+            cursor = @max(cursor, c.source.end);
+            continue;
+        }
+        try walkBlock(allocator, doc, c, &cursor, &candidates, &events_buf, true, true);
+    }
 
     return .{ .insertions = try keepRenderPreserving(allocator, doc, candidates.items, options) };
+}
+
+/// The offset just past a front matter block at the very start of
+/// `source`, or 0 if there is none. Front matter is YAML between "---" and
+/// "---" (or "..."), or TOML between "+++" and "+++", each delimiter on a
+/// line of its own, as used by static site generators such as Jekyll and
+/// Hugo.
+fn frontMatterEnd(source: []const u8) usize {
+    const first_end = lineEnd(source, 0);
+    const opener = trimLineEnd(source[0..first_end]);
+    const closers: []const []const u8 = if (std.mem.eql(u8, opener, "---"))
+        &.{ "---", "..." }
+    else if (std.mem.eql(u8, opener, "+++"))
+        &.{"+++"}
+    else
+        return 0;
+
+    var pos = nextLineStart(source, first_end);
+    while (pos < source.len) {
+        const end = lineEnd(source, pos);
+        const line = trimLineEnd(source[pos..end]);
+        for (closers) |closer| {
+            if (std.mem.eql(u8, line, closer)) return nextLineStart(source, end);
+        }
+        pos = nextLineStart(source, end);
+    }
+    return 0;
+}
+
+fn lineEnd(source: []const u8, pos: usize) usize {
+    return std.mem.indexOfScalarPos(u8, source, pos, '\n') orelse source.len;
+}
+
+fn nextLineStart(source: []const u8, line_end: usize) usize {
+    return if (line_end < source.len) line_end + 1 else line_end;
+}
+
+fn trimLineEnd(line: []const u8) []const u8 {
+    return std.mem.trimEnd(u8, line, " \t\r");
 }
 
 /// Return the subset of `candidates` (sorted ascending by `at`) that can be
@@ -727,4 +778,28 @@ test "paragraph text found inside an earlier paragraph's multi-line code span sp
         "One. `code\nTwo. x`\n\nTwo. x",
         "One.\n`code\nTwo. x`\n\nTwo.\nx",
     );
+}
+
+test "YAML front matter is left untouched" {
+    const front_matter = "---\ntitle: Hello\nsummary: First. Second.\ntags:\n- foo. Bar\n---\n";
+    try expectFixed(front_matter ++ "\nBody. Text.\n", front_matter ++ "\nBody.\nText.\n");
+}
+
+test "YAML front matter closed by '...' is left untouched" {
+    const front_matter = "---\nsummary: First. Second.\n...\n";
+    try expectFixed(front_matter ++ "\nBody. Text.\n", front_matter ++ "\nBody.\nText.\n");
+}
+
+test "TOML front matter is left untouched" {
+    const front_matter = "+++\nsummary = \"First. Second.\"\n+++\n";
+    try expectFixed(front_matter ++ "\nBody. Text.\n", front_matter ++ "\nBody.\nText.\n");
+}
+
+test "CRLF front matter is left untouched" {
+    const source = "---\r\nsummary: First. Second.\r\n---\r\n";
+    try expectFixed(source, source);
+}
+
+test "a leading thematic break with no closing delimiter is not front matter" {
+    try expectFixed("---\n\nFirst. Second.\n", "---\n\nFirst.\nSecond.\n");
 }
