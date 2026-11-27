@@ -17,7 +17,7 @@ const positional_usage = "<file>...";
 /// `<stdin>` could also be the name of a real file.
 pub const stdin_path = "-";
 
-const FlagId = enum { fix, exit_zero, no_escape, max_size_mib, help };
+const FlagId = enum { fix, in_place, exit_zero, no_escape, max_size_mib, help };
 
 const Flag = struct {
     id: FlagId,
@@ -28,6 +28,7 @@ const Flag = struct {
 
 const flags = [_]Flag{
     .{ .id = .fix, .long = "--fix", .help = "Apply fixes to the given files instead of only reporting errors. Standard input's fixed text is written to standard output." },
+    .{ .id = .in_place, .long = "--in-place", .help = "With --fix, rewrite each file in place instead of replacing it, keeping its owner, hard links, and other metadata. Not crash-safe." },
     .{ .id = .exit_zero, .long = "--exit-zero", .help = "Exit nonzero only if a file cannot be read or parsed, not because of errors found or changes made." },
     .{ .id = .no_escape, .long = "--no-escape", .help = "Leave a clause on its line instead of backslash-escaping block syntax it starts with." },
     .{ .id = .max_size_mib, .long = "--max-size-mib", .help = std.fmt.comptimePrint("Maximum file size to read, in MiB (default: {d}).", .{default_max_size_mib}) },
@@ -62,6 +63,9 @@ pub const Options = struct {
     fix: bool = false,
     exit_zero: bool = false,
     escape: bool = true,
+    /// With `fix`, write each file in place (see `writeFileInPlace`)
+    /// instead of replacing it (see `writeFileAtomic`).
+    in_place: bool = false,
     max_size_mib: usize = default_max_size_mib,
     paths: []const []const u8 = &.{},
 };
@@ -93,6 +97,7 @@ pub fn parseArgs(allocator: std.mem.Allocator, args: []const []const u8) !ParseO
     var fix = false;
     var exit_zero = false;
     var escape = true;
+    var in_place = false;
     var max_size_mib: usize = default_max_size_mib;
     var paths: std.ArrayListUnmanaged([]const u8) = .empty;
 
@@ -111,6 +116,7 @@ pub fn parseArgs(allocator: std.mem.Allocator, args: []const []const u8) !ParseO
                     .fix => fix = true,
                     .exit_zero => exit_zero = true,
                     .no_escape => escape = false,
+                    .in_place => in_place = true,
                     .max_size_mib => {
                         i += 1;
                         if (i >= args.len) {
@@ -142,8 +148,10 @@ pub fn parseArgs(allocator: std.mem.Allocator, args: []const []const u8) !ParseO
     }
 
     if (paths.items.len == 0) return .missing_paths;
+    // Rather than fixing files the user may only have meant to check.
+    if (in_place and !fix) return .{ .invalid = "--in-place requires --fix" };
 
-    return .{ .ok = .{ .fix = fix, .exit_zero = exit_zero, .escape = escape, .max_size_mib = max_size_mib, .paths = try paths.toOwnedSlice(allocator) } };
+    return .{ .ok = .{ .fix = fix, .exit_zero = exit_zero, .escape = escape, .in_place = in_place, .max_size_mib = max_size_mib, .paths = try paths.toOwnedSlice(allocator) } };
 }
 
 fn expectOk(args: []const []const u8, expected: Options) !void {
@@ -157,6 +165,7 @@ fn expectOk(args: []const []const u8, expected: Options) !void {
     try std.testing.expectEqual(expected.fix, opts.fix);
     try std.testing.expectEqual(expected.exit_zero, opts.exit_zero);
     try std.testing.expectEqual(expected.escape, opts.escape);
+    try std.testing.expectEqual(expected.in_place, opts.in_place);
     try std.testing.expectEqual(expected.max_size_mib, opts.max_size_mib);
     try std.testing.expectEqual(expected.paths.len, opts.paths.len);
     for (expected.paths, opts.paths) |e, a| try std.testing.expectEqualStrings(e, a);
@@ -229,6 +238,14 @@ test "parseArgs: -- must have following arguments" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     try std.testing.expect((try parseArgs(arena.allocator(), &.{"--"})) == .missing_paths);
+}
+
+test "parseArgs: --in-place with --fix" {
+    try expectOk(&.{ "--in-place", "--fix", "a.md" }, .{ .fix = true, .in_place = true, .paths = &.{"a.md"} });
+}
+
+test "parseArgs: --in-place without --fix is rejected" {
+    try expectInvalid(&.{ "--in-place", "a.md" }, "--in-place requires --fix");
 }
 
 test "parseArgs: a lone - is a path, before or after --" {

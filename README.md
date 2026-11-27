@@ -28,7 +28,7 @@ A file named more than once, under any spelling (`a.md`, `./a.md`, or a symlink 
 - The `--fix` option can be passed to the CLI to apply the changes to the provided files.
   This exits 1 if changes were made and 0 if no changes were needed (i.e. there were no existing errors in any files).
   Nothing is printed for files that were fixed.
-  Each file is replaced atomically.
+  Unless `--in-place` is given, each file is replaced atomically.
   The fixed contents are written to a new file in the same directory, which is then renamed over the original.
   An interrupted run leaves the original intact.
   Because the result is a new file rather than the old one edited in place, only some of the original's properties carry over.
@@ -39,10 +39,18 @@ A file named more than once, under any spelling (`a.md`, `./a.md`, or a symlink 
     The new file is owned by the user running `senbreak`, with the group the system gives any new file in that directory.
     Fixing a file owned by someone else, in a directory you can write to, makes it yours.
     The kept permission bits then apply to you instead of the original owner, so a `0600` file that only its owner could read becomes one that only you can read.
+    Use `--in-place` to keep the owner.
   - Hard links are not kept.
     The fixed file is only at the path that was given.
     Any other hard link to the original still has the old, unfixed contents.
-    To fix every name for such a file, pass each path or replace the extra links with symlinks.
+    To fix every name for such a file, pass each path, replace the extra links with symlinks, or use `--in-place`.
+- The `--in-place` option, which requires `--fix`, rewrites each file in place instead of replacing it.
+  The file stays the same file, so it keeps its owner, hard links, extended attributes, and ACLs, as well as its permissions.
+  This needs write permission on the file itself rather than on its directory.
+  It is not crash-safe.
+  The new text is written over the old before the file is cut to length, so the file is never left empty, but an interrupted run can leave the new text followed by the end of the old.
+  Files are still fixed concurrently, except that paths to the same file (e.g. hard links) are fixed one after another, so the file is never rewritten by two at once.
+  It has no effect on standard input.
 - With `--fix`, standard input can't be rewritten, so its fixed text is written to standard output instead.
   The text is written unchanged if nothing needed fixing, so `senbreak --fix - < in.md > out.md` produces a complete file.
   The exit code is the same as for a file, so it is 1 if the text was changed unless `--exit-zero` is given.

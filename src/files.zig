@@ -31,9 +31,9 @@ const max_tmp_name_attempts = 8;
 ///   files in that directory get). `std.Io.File.Stat` doesn't report the
 ///   original owner, and only root could restore another user's anyway.
 /// - Hard links: only `path` gets the new contents; any other link to the
-///   original inode keeps the old ones. Writing in place would keep links
-///   but give up the atomic replacement.
-/// Both are documented in the README.
+///   original inode keeps the old ones.
+/// Both are documented in the README. `--in-place` (`writeFileInPlace`)
+/// keeps them instead, at the cost of the atomic replacement.
 pub fn writeFileAtomic(
     io: std.Io,
     allocator: std.mem.Allocator,
@@ -62,6 +62,23 @@ pub fn writeFileAtomic(
     errdefer cwd.deleteFile(io, tmp_path) catch {};
     try cwd.setFilePermissions(io, tmp_path, permissions, .{});
     try cwd.rename(tmp_path, cwd, path, io);
+}
+
+/// Overwrite the file at `path` with `data` in place, instead of replacing
+/// it the way `writeFileAtomic` does. The file keeps its inode, so its
+/// owner, hard links, extended attributes, and ACLs are all kept, and a
+/// symlink is followed by opening it.
+///
+/// This isn't atomic. The new contents are written over the old ones before
+/// the file is cut to their length (the fixed text can be shorter, when a
+/// run of spaces becomes a single newline), so the file is never empty or
+/// truncated, but an interruption can leave new text followed by the tail
+/// of the old.
+pub fn writeFileInPlace(io: std.Io, cwd: std.Io.Dir, path: []const u8, data: []const u8) !void {
+    const file = try cwd.openFile(io, path, .{ .mode = .write_only, .allow_directory = false });
+    defer file.close(io);
+    try file.writePositionalAll(io, data, 0);
+    try file.setLength(io, data.len);
 }
 
 /// Drop every path that names the same file as an earlier one, e.g.
@@ -115,6 +132,21 @@ test "writeFileAtomic: keeps the given permissions instead of the default mode" 
 
     const stat = try tmp.dir.statFile(io, "a.md", .{});
     try std.testing.expectEqual(@as(u32, 0o600), stat.permissions.toMode() & 0o777);
+}
+
+test "writeFileInPlace: keeps hard links and truncates shorter contents" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "A.   B.\n" });
+    try tmp.dir.hardLink("a.md", tmp.dir, "b.md", io, .{});
+    try writeFileInPlace(io, tmp.dir, "a.md", "A.\nB.\n");
+
+    var buf: [32]u8 = undefined;
+    try std.testing.expectEqualStrings("A.\nB.\n", try tmp.dir.readFile(io, "a.md", &buf));
+    try std.testing.expectEqualStrings("A.\nB.\n", try tmp.dir.readFile(io, "b.md", &buf));
 }
 
 test "resolvePath: a symlink resolves to its target" {
