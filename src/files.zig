@@ -25,6 +25,15 @@ const max_tmp_name_attempts = 8;
 ///
 /// `path` must not be a symlink, or the rename would replace the link
 /// itself with a regular file; pass the resolved path (see `resolvePath`).
+///
+/// The result is a new inode, so two things are knowingly not preserved:
+/// - Ownership: the file belongs to the current user (and the group new
+///   files in that directory get). `std.Io.File.Stat` doesn't report the
+///   original owner, and only root could restore another user's anyway.
+/// - Hard links: only `path` gets the new contents; any other link to the
+///   original inode keeps the old ones. Writing in place would keep links
+///   but give up the atomic replacement.
+/// Both are documented in the README.
 pub fn writeFileAtomic(
     io: std.Io,
     allocator: std.mem.Allocator,

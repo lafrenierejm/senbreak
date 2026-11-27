@@ -27,9 +27,21 @@ A file named more than once, under any spelling (`a.md`, `./a.md`, or a symlink 
 - The `--fix` option can be passed to the CLI to apply the changes to the provided files.
   This exits 1 if changes were made and 0 if no changes were needed (i.e. there were no existing errors in any files).
   Nothing is printed for files that were fixed.
-  Each file is replaced atomically and keeps its permissions.
-  A symlink is followed and its target is rewritten.
-  The new file is owned by the user running `senbreak`, and any other hard links to the old file keep the old contents.
+  Each file is replaced atomically.
+  The fixed contents are written to a new file in the same directory, which is then renamed over the original.
+  An interrupted run leaves the original intact.
+  Because the result is a new file rather than the old one edited in place, only some of the original's properties carry over.
+  - It keeps the original's permission bits (its mode, e.g. `0644`).
+  - A symlink is followed, and the file it points to is replaced.
+    The link itself is left as is.
+  - Ownership is not kept.
+    The new file is owned by the user running `senbreak`, with the group the system gives any new file in that directory.
+    Fixing a file owned by someone else, in a directory you can write to, makes it yours.
+    The kept permission bits then apply to you instead of the original owner, so a `0600` file that only its owner could read becomes one that only you can read.
+  - Hard links are not kept.
+    The fixed file is only at the path that was given.
+    Any other hard link to the original still has the old, unfixed contents.
+    To fix every name for such a file, pass each path or replace the extra links with symlinks.
 - The `--exit-zero` option instead exits nonzero only if a file cannot be read or parsed, regardless of `--fix` or any errors found.
 - The `--max-size-mib` option sets the largest file that will be read, in MiB (default 16).
   A larger file is reported as an error (`StreamTooLong`).
