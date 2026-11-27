@@ -538,10 +538,12 @@ fn matchText(source: []const u8, start: usize, text: []const u8, offsets: []usiz
 /// Convert a captured line prefix into the form new continuation lines
 /// should use. Block-quote markers ("> ") repeat verbatim, but every list
 /// marker (bullet or ordinal) becomes equal-width spaces so a mid-item
-/// split doesn't start a new list item.
+/// split doesn't start a new list item. A marker may be followed by a tab
+/// instead of a space; the tab is kept, so the content stays at the same
+/// column.
 fn continuationPrefix(allocator: std.mem.Allocator, prefix: []const u8) ![]const u8 {
     var out: ?[]u8 = null;
-    var it = std.mem.tokenizeScalar(u8, prefix, ' ');
+    var it = std.mem.tokenizeAny(u8, prefix, " \t");
     while (it.next()) |token| {
         if (!isListMarker(token)) continue;
         const buf = out orelse try allocator.dupe(u8, prefix);
@@ -677,6 +679,17 @@ test "nested list item blanks every list marker in the prefix" {
     try expectFixed(
         "1. - First clause. Second clause.",
         "1. - First clause.\n     Second clause.",
+    );
+}
+
+test "list item with a tab after its marker continues with the tab" {
+    try expectFixed(
+        "-\tFirst clause. Second clause.",
+        "-\tFirst clause.\n \tSecond clause.",
+    );
+    try expectFixed(
+        "1.\tFirst clause. Second clause.",
+        "1.\tFirst clause.\n  \tSecond clause.",
     );
 }
 
