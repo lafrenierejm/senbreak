@@ -14,6 +14,9 @@ pub const Insertion = struct {
     /// written, so punctuation that would start a block on the new line
     /// (e.g. "#" or the "." in "1.") is read as text instead.
     escape: ?usize = null,
+    /// Write "\r\n" instead of "\n", because the line being split ends
+    /// with "\r\n" and the file's line endings should stay consistent.
+    crlf: bool = false,
 };
 
 pub const AnalyzeResult = struct {
@@ -215,9 +218,10 @@ fn escapeOffset(line: []const u8) ?usize {
     return null;
 }
 
-/// Compare `a` and `b`, treating every run of spaces, tabs, and newlines as
-/// a single space. A soft line break renders as a newline where the
-/// original rendered a space, and HTML treats the two the same.
+/// Compare `a` and `b`, treating every run of HTML whitespace (spaces, tabs,
+/// CRs, LFs, and form feeds) as a single space. A soft line break renders as
+/// a newline (or "\r\n" in a CRLF file) where the original rendered a space,
+/// and HTML treats the two the same.
 fn eqlCollapsingWhitespace(a: []const u8, b: []const u8) bool {
     var i: usize = 0;
     var j: usize = 0;
@@ -238,7 +242,7 @@ fn eqlCollapsingWhitespace(a: []const u8, b: []const u8) bool {
 }
 
 fn isHtmlSpace(c: u8) bool {
-    return c == ' ' or c == '\t' or c == '\n';
+    return c == ' ' or c == '\t' or c == '\n' or c == '\r' or c == '\x0C';
 }
 
 /// Apply `insertions` (must be sorted ascending by `at`) to `source`,
@@ -250,7 +254,7 @@ pub fn applyInsertions(allocator: std.mem.Allocator, source: []const u8, inserti
     var last: usize = 0;
     for (insertions) |ins| {
         try out.appendSlice(allocator, source[last..ins.at]);
-        try out.append(allocator, '\n');
+        try out.appendSlice(allocator, if (ins.crlf) "\r\n" else "\n");
         try out.appendSlice(allocator, ins.prefix);
         last = ins.at + ins.len;
         if (ins.escape) |escape| {
@@ -437,9 +441,16 @@ fn processParagraph(
                 .at = at,
                 .len = offsets.items[b.end] - at,
                 .prefix = line_prefix.?,
+                .crlf = lineEndsWithCr(doc.source, at),
             });
         }
     }
+}
+
+/// True if the line containing `pos` ends with "\r\n".
+fn lineEndsWithCr(source: []const u8, pos: usize) bool {
+    const line_end = std.mem.indexOfScalarPos(u8, source, pos, '\n') orelse return false;
+    return line_end > 0 and source[line_end - 1] == '\r';
 }
 
 /// Find the first occurrence at or after `from` in `source` of `text`, a text
@@ -519,6 +530,17 @@ test "splits a simple paragraph" {
     try expectFixed(
         "First clause. Second clause.",
         "First clause.\nSecond clause.",
+    );
+}
+
+test "keeps CRLF line endings when splitting a CRLF line" {
+    try expectFixed(
+        "One. Two.\r\nThree. Four.\r\n",
+        "One.\r\nTwo.\r\nThree.\r\nFour.\r\n",
+    );
+    try expectFixed(
+        "> One. Two.\r\n",
+        "> One.\r\n> Two.\r\n",
     );
 }
 
