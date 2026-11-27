@@ -38,7 +38,9 @@ fn processFile(
     if (fix) {
         if (result.insertions.len == 0) return .{ .fixed = false };
         const fixed = reflow.applyInsertions(arena, source, result.insertions) catch |err| return .{ .err = err };
-        files.writeFileAtomic(io, arena, cwd, path, fixed) catch |err| return .{ .err = err };
+        const real_path = files.resolvePath(io, arena, cwd, path) catch |err| return .{ .err = err };
+        const stat = cwd.statFile(io, real_path, .{}) catch |err| return .{ .err = err };
+        files.writeFileAtomic(io, arena, cwd, real_path, fixed, stat.permissions) catch |err| return .{ .err = err };
         return .{ .fixed = true };
     }
 
