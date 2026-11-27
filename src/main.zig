@@ -18,6 +18,19 @@ const FileOutcome = union(enum) {
     fixed: bool,
 };
 
+/// Read all of standard input, failing with `error.StreamTooLong` past
+/// `limit` as `readFileAlloc` does for a file.
+fn readStdin(io: std.Io, allocator: std.mem.Allocator, limit: std.Io.Limit) ![]u8 {
+    var reader = std.Io.File.stdin().readerStreaming(io, &.{});
+    return reader.interface.allocRemaining(allocator, limit) catch |err| switch (err) {
+        error.ReadFailed => reader.err.?,
+        else => |e| e,
+    };
+}
+
+/// Check or fix the file at `path`, or standard input if it's `args.stdin_path`.
+/// Standard input can't be rewritten, so with `fix` its fixed text, or the
+/// unchanged text if nothing needed fixing, is written to standard output.
 fn processFile(
     io: std.Io,
     gpa: std.mem.Allocator,
@@ -31,9 +44,18 @@ fn processFile(
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const source = cwd.readFileAlloc(io, path, arena, max_file_size) catch |err| return .{ .err = err };
+    const from_stdin = std.mem.eql(u8, path, args.stdin_path);
+    const read = if (from_stdin) readStdin(io, arena, max_file_size) else cwd.readFileAlloc(io, path, arena, max_file_size);
+    const source = read catch |err| return .{ .err = err };
     var doc = markz.parseWith(arena, source, .{ .gfm = true }) catch |err| return .{ .err = err };
     const result = reflow.analyze(arena, &doc, .{ .escape = escape }) catch |err| return .{ .err = err };
+
+    if (fix and from_stdin) {
+        const changed = result.insertions.len > 0;
+        const output = if (changed) reflow.applyInsertions(arena, source, result.insertions) catch |err| return .{ .err = err } else source;
+        std.Io.File.stdout().writeStreamingAll(io, output) catch |err| return .{ .err = err };
+        return .{ .fixed = changed };
+    }
 
     if (fix) {
         if (result.insertions.len == 0) return .{ .fixed = false };

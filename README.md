@@ -19,7 +19,8 @@ The intent is to make diffs easier to parse for humans.
 - New line breaks match the line ending of the line being split (`\n` or `\r\n`).
 
 The files to process are provided as CLI arguments.
-A path of `-` names a file called `-`, not standard input.
+A path of `-` reads standard input instead, and is reported as `-`.
+To process a file named `-`, pass it as `./-`.
 A file named more than once, under any spelling (`a.md`, `./a.md`, or a symlink to it), is processed once.
 
 - The default output reports the number of errors in each file, exiting 0 only if there are no errors in any file.
@@ -42,11 +43,15 @@ A file named more than once, under any spelling (`a.md`, `./a.md`, or a symlink 
     The fixed file is only at the path that was given.
     Any other hard link to the original still has the old, unfixed contents.
     To fix every name for such a file, pass each path or replace the extra links with symlinks.
+- With `--fix`, standard input can't be rewritten, so its fixed text is written to standard output instead.
+  The text is written unchanged if nothing needed fixing, so `senbreak --fix - < in.md > out.md` produces a complete file.
+  The exit code is the same as for a file, so it is 1 if the text was changed unless `--exit-zero` is given.
+  Nothing is written to standard output if the input can't be read or parsed.
 - The `--exit-zero` option instead exits nonzero only if a file cannot be read or parsed, regardless of `--fix` or any errors found.
-- The `--max-size-mib` option sets the largest file that will be read, in MiB (default 16).
+- The `--max-size-mib` option sets the largest file (or standard input) that will be read, in MiB (default 16).
   A larger file is reported as an error (`StreamTooLong`).
 - Invalid arguments exit 2.
-- All output, including the per-file error counts, is written to standard error.
+- Other than that fixed text, all output, including the per-file error counts, is written to standard error.
 
 ## Comparison to Other Tools
 

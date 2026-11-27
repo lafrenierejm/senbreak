@@ -8,6 +8,15 @@ const default_max_size_mib: usize = 16;
 const program_name = "senbreak";
 const positional_usage = "<file>...";
 
+/// The path that stands for standard input instead of a file, as in many
+/// other CLIs. A file actually named `-` can be given as `./-`.
+///
+/// Standard input is reported by this path too, as every input is reported
+/// by the argument that named it. No file can be reported as `-`, since
+/// that argument always means standard input, whereas a label like
+/// `<stdin>` could also be the name of a real file.
+pub const stdin_path = "-";
+
 const FlagId = enum { fix, exit_zero, no_escape, max_size_mib, help };
 
 const Flag = struct {
@@ -18,7 +27,7 @@ const Flag = struct {
 };
 
 const flags = [_]Flag{
-    .{ .id = .fix, .long = "--fix", .help = "Apply fixes to the given files instead of only reporting errors." },
+    .{ .id = .fix, .long = "--fix", .help = "Apply fixes to the given files instead of only reporting errors. Standard input's fixed text is written to standard output." },
     .{ .id = .exit_zero, .long = "--exit-zero", .help = "Exit nonzero only if a file cannot be read or parsed, not because of errors found or changes made." },
     .{ .id = .no_escape, .long = "--no-escape", .help = "Leave a clause on its line instead of backslash-escaping block syntax it starts with." },
     .{ .id = .max_size_mib, .long = "--max-size-mib", .help = std.fmt.comptimePrint("Maximum file size to read, in MiB (default: {d}).", .{default_max_size_mib}) },
@@ -37,7 +46,7 @@ fn matchFlag(arg: []const u8) ?Flag {
 }
 
 pub fn printUsage() void {
-    std.debug.print("usage: {s} [options] {s}\n\noptions:\n", .{ program_name, positional_usage });
+    std.debug.print("usage: {s} [options] {s}\n\nA <file> of {s} reads standard input.\n\noptions:\n", .{ program_name, positional_usage, stdin_path });
     for (flags) |flag| {
         if (flag.short) |short| {
             var buf: [32]u8 = undefined;
@@ -74,7 +83,8 @@ pub const ParseOutcome = union(enum) {
 /// A `--` argument ends flag parsing: every argument after it is taken as a
 /// literal path, even one starting with `-` (e.g. `-weird.md`). Before
 /// `--`, an argument starting with `-` that isn't a recognized flag is
-/// rejected rather than silently read as a path.
+/// rejected rather than silently read as a path. A lone `-` is always a
+/// path, `stdin_path`, before or after `--`.
 ///
 /// A path repeated verbatim in `args` is silently deduplicated (first
 /// occurrence wins, order preserved). Different spellings of one file are
@@ -219,4 +229,9 @@ test "parseArgs: -- must have following arguments" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     try std.testing.expect((try parseArgs(arena.allocator(), &.{"--"})) == .missing_paths);
+}
+
+test "parseArgs: a lone - is a path, before or after --" {
+    try expectOk(&.{"-"}, .{ .paths = &.{"-"} });
+    try expectOk(&.{ "--fix", "--", "-", "a.md" }, .{ .fix = true, .paths = &.{ "-", "a.md" } });
 }

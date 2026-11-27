@@ -4,6 +4,7 @@
 //! by it. All of the platform-specific code is here.
 
 const std = @import("std");
+const args = @import("args.zig");
 
 const max_tmp_name_attempts = 8;
 
@@ -69,12 +70,14 @@ pub fn writeFileAtomic(
 /// wins, order preserved). `--fix` reads and rewrites each path from its own
 /// concurrently running task, so processing one file twice would race a
 /// read against a write to it. A path that can't be resolved is kept as is,
-/// so its error is still reported when it's processed.
+/// so its error is still reported when it's processed. `args.stdin_path` is kept
+/// once, and never matched against a file named `-`.
 pub fn dedupeByFile(io: std.Io, allocator: std.mem.Allocator, cwd: std.Io.Dir, paths: []const []const u8) ![]const []const u8 {
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     var unique: std.ArrayListUnmanaged([]const u8) = .empty;
     for (paths) |path| {
-        const key = resolvePath(io, allocator, cwd, path) catch path;
+        // `-` is standard input, even if a file named `-` exists.
+        const key = if (std.mem.eql(u8, path, args.stdin_path)) path else resolvePath(io, allocator, cwd, path) catch path;
         const entry = try seen.getOrPut(allocator, key);
         if (entry.found_existing) continue;
         try unique.append(allocator, path);
@@ -138,4 +141,19 @@ test "dedupeByFile: different spellings of one file are processed once" {
     try std.testing.expectEqualStrings("a.md", unique[0]);
     try std.testing.expectEqualStrings("b.md", unique[1]);
     try std.testing.expectEqualStrings("missing.md", unique[2]);
+}
+
+test "dedupeByFile: - is standard input, not a file named -" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "-", .data = "x" });
+    const unique = try dedupeByFile(io, arena.allocator(), tmp.dir, &.{ "-", "./-", "-" });
+    try std.testing.expectEqual(@as(usize, 2), unique.len);
+    try std.testing.expectEqualStrings("-", unique[0]);
+    try std.testing.expectEqualStrings("./-", unique[1]);
 }
