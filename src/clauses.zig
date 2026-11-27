@@ -340,7 +340,9 @@ pub fn findBoundaries(allocator: std.mem.Allocator, text: []const u8, out: *std.
                     while (j < text.len and text[j] == ' ') : (j += 1) {}
                     break :blk if (j < text.len) text[j] else null;
                 };
-                if (endsWithAbbreviation(text, i, next)) {
+                // Only a period can belong to an abbreviation; "Dr?" or
+                // "prof!" still ends a sentence.
+                if (c == '.' and endsWithAbbreviation(text, i, next)) {
                     i += 1;
                     continue;
                 }
@@ -429,6 +431,12 @@ test "number abbreviation only suppresses when followed by a number" {
         "This ends on p. Nothing follows.",
         &.{.{ .start = 15, .end = 16 }},
     );
+}
+
+test "question or exclamation mark after an abbreviation still splits" {
+    try expectBoundaries("Did you meet the prof? He was great.", &.{.{ .start = 22, .end = 23 }});
+    try expectBoundaries("Ask Dr! She knows.", &.{.{ .start = 7, .end = 8 }});
+    try expectBoundaries("Is it No? 5 people said so.", &.{.{ .start = 9, .end = 10 }});
 }
 
 test "decimal number does not split" {
