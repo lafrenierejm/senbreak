@@ -273,23 +273,51 @@ fn escapeOffset(line: []const u8) ?usize {
 /// CRs, LFs, and form feeds) as a single space. A soft line break renders as
 /// a newline (or "\r\n" in a CRLF file) where the original rendered a space,
 /// and HTML treats the two the same.
+///
+/// The exception is inside elements whose whitespace is shown as written
+/// (see `preformattedTagDelta`), e.g. raw `<pre>` HTML in a paragraph, where
+/// whitespace must match exactly.
 fn eqlCollapsingWhitespace(a: []const u8, b: []const u8) bool {
     var i: usize = 0;
     var j: usize = 0;
+    // How many preformatted elements are open at `a[i]`. The two strings
+    // match up to here, so this holds for `b[j]` too.
+    var preformatted_depth: usize = 0;
     while (true) {
         const a_space = i < a.len and isHtmlSpace(a[i]);
         const b_space = j < b.len and isHtmlSpace(b[j]);
         if (a_space != b_space) return false;
-        if (a_space) {
+        if (a_space and preformatted_depth == 0) {
             while (i < a.len and isHtmlSpace(a[i])) i += 1;
             while (j < b.len and isHtmlSpace(b[j])) j += 1;
             continue;
         }
         if (i == a.len or j == b.len) return i == a.len and j == b.len;
         if (a[i] != b[j]) return false;
+        if (a[i] == '<') switch (preformattedTagDelta(a[i..])) {
+            .open => preformatted_depth += 1,
+            .close => preformatted_depth -|= 1,
+            .none => {},
+        };
         i += 1;
         j += 1;
     }
+}
+
+/// Whether `html` (starting at a '<') opens or closes an element whose
+/// whitespace is rendered as written rather than collapsed.
+fn preformattedTagDelta(html: []const u8) enum { open, close, none } {
+    const preformatted_tags = [_][]const u8{ "pre", "textarea", "listing", "xmp", "plaintext" };
+    const closing = html.len > 1 and html[1] == '/';
+    const name_start: usize = if (closing) 2 else 1;
+    for (preformatted_tags) |tag| {
+        const name_end = name_start + tag.len;
+        if (html.len <= name_end) continue;
+        if (!std.ascii.eqlIgnoreCase(html[name_start..name_end], tag)) continue;
+        const after = html[name_end];
+        if (after == '>' or after == '/' or isHtmlSpace(after)) return if (closing) .close else .open;
+    }
+    return .none;
 }
 
 fn isHtmlSpace(c: u8) bool {
@@ -736,6 +764,20 @@ test "does not split where escaping a code fence would change its code span" {
 test "does not split where escaping an HTML block tag would show it as text" {
     const source = "See this. <div>";
     try expectFixed(source, source);
+}
+
+test "does not split inside raw <pre> HTML, where the line break would show" {
+    const source = "Text <pre>a. B</pre> end.";
+    try expectFixed(source, source);
+    const upper = "Text <PRE class=\"x\">a. B</PRE> end.";
+    try expectFixed(upper, upper);
+}
+
+test "still splits around raw <pre> HTML" {
+    try expectFixed(
+        "First. Then <pre>a b</pre> here. Last.",
+        "First.\nThen <pre>a b</pre> here.\nLast.",
+    );
 }
 
 test "does not split or escape block syntax when escaping is off" {
