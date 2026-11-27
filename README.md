@@ -6,18 +6,35 @@ This is an implementation of [Semantic Line Breaks](https://sembr.org/).
 The intent is to make diffs easier to parse for humans.
 
 - Each sentence is given its own line.
+- Independent clauses joined by a semicolon or a colon are also given their own lines, e.g. `Note: see below.` becomes `Note:` and `see below.`
+  A colon next to a digit (`3:00`, `Step 1: ...`) is not split.
+- A period after a known abbreviation (`Dr.`, `e.g.`, `U.S.`, `No. 5`) does not end a sentence.
+  Some abbreviations never do, even before a capitalized word, so `on Main St. Then` stays on one line.
 - Applies to paragraphs, lists (numbered and bulleted), and block quotes.
-- Does _not_ apply to text in headings, tables, or source code.
+- Does _not_ apply to text in headings, tables, source code, or YAML (`---`) or TOML (`+++`) front matter at the start of the file.
 - If the text would become a new block on its own line (e.g. it starts with `#` or `- `), the syntax responsible is backslash-escaped (`\#`, `\-`) so the sentence still renders as text.
   - The `--no-escape` CLI option changes this to leave multiple sentences on a single line if splitting them would require backslash escapes.
-- Text is left on its line if adding a newline would change how the document renders even with escaping, e.g. when the clause starts with an HTML tag or a code fence.
+- Text is left on its line if adding a newline would change how the document renders even with escaping, e.g. when the clause starts with an HTML tag or a code fence, or sits inside inline `<pre>` HTML.
+- The rest of a paragraph is left alone if its text can't be matched back to the source, e.g. after an HTML entity such as `&amp;` or inside a code span that spans lines.
+- New line breaks match the line ending of the line being split (`\n` or `\r\n`).
 
 The files to process are provided as CLI arguments.
+A path of `-` names a file called `-`, not standard input.
+A file named more than once, under any spelling (`a.md`, `./a.md`, or a symlink to it), is processed once.
 
 - The default output reports the number of errors in each file, exiting 0 only if there are no errors in any file.
+  Each missing line break is one error, so a line holding three sentences has two.
 - The `--fix` option can be passed to the CLI to apply the changes to the provided files.
   This exits 1 if changes were made and 0 if no changes were needed (i.e. there were no existing errors in any files).
+  Nothing is printed for files that were fixed.
+  Each file is replaced atomically and keeps its permissions.
+  A symlink is followed and its target is rewritten.
+  The new file is owned by the user running `senbreak`, and any other hard links to the old file keep the old contents.
 - The `--exit-zero` option instead exits nonzero only if a file cannot be read or parsed, regardless of `--fix` or any errors found.
+- The `--max-size-mib` option sets the largest file that will be read, in MiB (default 16).
+  A larger file is reported as an error (`StreamTooLong`).
+- Invalid arguments exit 2.
+- All output, including the per-file error counts, is written to standard error.
 
 ## Comparison to Other Tools
 
