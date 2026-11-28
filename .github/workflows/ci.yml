@@ -47,52 +47,59 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Archives and checksums are from https://ziglang.org/download/index.json.
-        # Keep the version in sync with `minimum_zig_version` in build.zig.zon.
+        # Checksums are from https://ziglang.org/download/index.json, for the
+        # archive matching each runner's architecture and OS (see the install
+        # steps). On Windows, Chocolatey checks the archive against the
+        # checksum in its package instead. Keep the version in sync with
+        # `minimum_zig_version` in build.zig.zon.
         include:
-          - os: ubuntu-latest
-            archive: zig-x86_64-linux-0.17.0.tar.xz
+          - os: ubuntu-latest # zig-x86_64-linux-0.17.0.tar.xz
             sha256: 1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026
-          - os: macos-latest
-            archive: zig-aarch64-macos-0.17.0.tar.xz
+          - os: macos-latest # zig-aarch64-macos-0.17.0.tar.xz
             sha256: b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a
           - os: windows-latest
-            archive: zig-x86_64-windows-0.17.0.zip
-            sha256: b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428
     runs-on: ${{ matrix.os }}
     env:
       ZIG_VERSION: 0.17.0
-      ARCHIVE: ${{ matrix.archive }}
       SHA256: ${{ matrix.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # Direct download, per https://ziglang.org/learn/getting-started/#direct:
-      # extract the release archive and add its directory to PATH.
+      # extract the release archive and add its directory to PATH. The archive
+      # is named for the runner's architecture and OS, and extracts to a
+      # directory of the same name without the extension.
       - name: Install Zig (Linux, macOS)
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          archive_path="${RUNNER_TEMP}/${ARCHIVE}"
+          case "${RUNNER_ARCH}" in
+            X64) arch=x86_64 ;;
+            ARM64) arch=aarch64 ;;
+            *) echo "unsupported runner architecture: ${RUNNER_ARCH}" >&2; exit 1 ;;
+          esac
+          case "${RUNNER_OS}" in
+            Linux) os=linux ;;
+            macOS) os=macos ;;
+            *) echo "unsupported runner OS: ${RUNNER_OS}" >&2; exit 1 ;;
+          esac
+          name="zig-${arch}-${os}-${ZIG_VERSION}"
+          archive_path="${RUNNER_TEMP}/${name}.tar.xz"
           curl --fail --location --silent --show-error --output "${archive_path}" \
-            "https://ziglang.org/download/${ZIG_VERSION}/${ARCHIVE}"
+            "https://ziglang.org/download/${ZIG_VERSION}/${name}.tar.xz"
           echo "${SHA256}  ${archive_path}" | shasum --algorithm 256 --check
           tar --extract --xz --file "${archive_path}" --directory "${RUNNER_TEMP}"
-          echo "${RUNNER_TEMP}/${ARCHIVE%.tar.xz}" >> "${GITHUB_PATH}"
+          echo "${RUNNER_TEMP}/${name}" >> "${GITHUB_PATH}"
+      # Install the `zig` Chocolatey package
+      # (https://ziglang.org/learn/getting-started/#managers). Chocolatey is
+      # preinstalled on GitHub's Windows runners. The package checks the
+      # archive against the checksum it pins, and Chocolatey shims zig.exe into
+      # its bin directory, which is already on PATH.
       - name: Install Zig (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          $archivePath = Join-Path $env:RUNNER_TEMP $env:ARCHIVE
-          Invoke-WebRequest -Uri "https://ziglang.org/download/$env:ZIG_VERSION/$env:ARCHIVE" -OutFile $archivePath
-          $actual = (Get-FileHash -Algorithm SHA256 -Path $archivePath).Hash
-          if ($actual -ne $env:SHA256) {
-            throw "SHA-256 mismatch for ${env:ARCHIVE}: expected ${env:SHA256}, got $actual"
-          }
-          # Windows' bundled bsdtar extracts zip archives much faster than Expand-Archive.
-          & "$env:SystemRoot\System32\tar.exe" -xf $archivePath -C $env:RUNNER_TEMP
-          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:RUNNER_TEMP ($env:ARCHIVE -replace '\.zip$', ''))
+        run: choco install zig --version "$env:ZIG_VERSION" --yes --no-progress --require-checksums
       - name: zig version
         run: zig version
       - name: zig build test
