@@ -40,12 +40,23 @@
           ...
         }:
         let
+          zig = pkgs.zig_0_17;
           env = inputs.zig2nix.zig-env.${system} {
-            zig = pkgs.zig_0_17;
+            inherit zig;
           };
         in
         {
           apps = {
+            zig = {
+              type = "app";
+              meta.description = "The Zig compiler used to build and test senbreak.";
+              program = pkgs.lib.getExe zig;
+            };
+            convco = {
+              type = "app";
+              meta.description = "Conventional Commits checker.";
+              program = pkgs.lib.getExe pkgs.convco;
+            };
             check-zig-zon-lock = {
               type = "app";
               meta.description = "Check freshness of build.zig.zon2json-lock.";
