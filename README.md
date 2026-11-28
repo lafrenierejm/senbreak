@@ -34,6 +34,9 @@ Hard links are separate places, so each one given is checked, and fixed, separat
   An interrupted run leaves the original intact.
   Because the result is a new file rather than the old one edited in place, only some of the original's properties carry over.
   - It keeps the original's permission bits (its mode, e.g. `0644`).
+    Windows has no permission bits.
+    There, the new file gets the access control list and attributes that any new file in that directory gets, rather than the original's.
+    Use `--in-place` to keep them.
   - A symlink is followed, and the file it points to is replaced.
     The link itself is left as is.
   - Ownership is not kept.

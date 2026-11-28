@@ -22,7 +22,8 @@ const max_tmp_name_attempts = 8;
 ///
 /// The temp file is given `permissions` (normally the original file's)
 /// before the rename. Otherwise it would get the default mode, so e.g. a
-/// private `0600` file would become world-readable.
+/// private `0600` file would become world-readable. Except on Windows,
+/// which has no permission bits (see below).
 ///
 /// `path` must not be a symlink, or the rename would replace the link
 /// itself with a regular file; pass the resolved path (see `resolvePath`).
@@ -61,7 +62,11 @@ pub fn writeFileAtomic(
     } else return error.PathAlreadyExists;
 
     errdefer cwd.deleteFile(io, tmp_path) catch {};
-    try cwd.setFilePermissions(io, tmp_path, permissions, .{});
+    // Windows has no permission bits to copy: std's permissions there are
+    // file attributes, and access is controlled by ACLs, which the new file
+    // inherits from its directory like any other new file. Zig 0.17's std
+    // also panics instead of setting them there.
+    if (builtin.os.tag != .windows) try cwd.setFilePermissions(io, tmp_path, permissions, .{});
     try cwd.rename(tmp_path, cwd, path, io);
 }
 
