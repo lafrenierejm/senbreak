@@ -40,6 +40,63 @@ jobs:
         env:
           PACKAGE: ${{ matrix.package }}
         run: nix build --print-build-logs ".#${PACKAGE}"
+  zig-build-test:
+    name: zig build test (${{ matrix.os }})
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # Archives and checksums are from https://ziglang.org/download/index.json.
+        # Keep the version in sync with `minimum_zig_version` in build.zig.zon.
+        include:
+          - os: ubuntu-latest
+            archive: zig-x86_64-linux-0.17.0.tar.xz
+            sha256: 1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026
+          - os: macos-latest
+            archive: zig-aarch64-macos-0.17.0.tar.xz
+            sha256: b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a
+          - os: windows-latest
+            archive: zig-x86_64-windows-0.17.0.zip
+            sha256: b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428
+    runs-on: ${{ matrix.os }}
+    env:
+      ZIG_VERSION: 0.17.0
+      ARCHIVE: ${{ matrix.archive }}
+      SHA256: ${{ matrix.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Direct download, per https://ziglang.org/learn/getting-started/#direct:
+      # extract the release archive and add its directory to PATH.
+      - name: Install Zig (Linux, macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          archive_path="${RUNNER_TEMP}/${ARCHIVE}"
+          curl --fail --location --silent --show-error --output "${archive_path}" \
+            "https://ziglang.org/download/${ZIG_VERSION}/${ARCHIVE}"
+          echo "${SHA256}  ${archive_path}" | shasum --algorithm 256 --check
+          tar --extract --xz --file "${archive_path}" --directory "${RUNNER_TEMP}"
+          echo "${RUNNER_TEMP}/${ARCHIVE%.tar.xz}" >> "${GITHUB_PATH}"
+      - name: Install Zig (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archivePath = Join-Path $env:RUNNER_TEMP $env:ARCHIVE
+          Invoke-WebRequest -Uri "https://ziglang.org/download/$env:ZIG_VERSION/$env:ARCHIVE" -OutFile $archivePath
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $archivePath).Hash
+          if ($actual -ne $env:SHA256) {
+            throw "SHA-256 mismatch for ${env:ARCHIVE}: expected ${env:SHA256}, got $actual"
+          }
+          # Windows' bundled bsdtar extracts zip archives much faster than Expand-Archive.
+          & "$env:SystemRoot\System32\tar.exe" -xf $archivePath -C $env:RUNNER_TEMP
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:RUNNER_TEMP ($env:ARCHIVE -replace '\.zip$', ''))
+      - name: zig version
+        run: zig version
+      - name: zig build test
+        run: zig build test --summary all
   nix-flake-check:
     name: nix flake check
     runs-on: ubuntu-latest
