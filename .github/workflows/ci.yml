@@ -40,27 +40,54 @@ jobs:
         env:
           PACKAGE: ${{ matrix.package }}
         run: nix build --print-build-logs ".#${PACKAGE}"
+  # The Zig version that `zig-build-test` installs, so it tests the same
+  # release as the Nix flake does.
+  zig-version:
+    name: zig version (Nix flake)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.zig-version.outputs.version }}
+    steps:
+      - name: Disable AppArmor
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Configure cachix binary cache
+        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+        with:
+          name: lafrenierejm
+      - name: zig version
+        id: zig-version
+        run: |
+          version="$(nix run -- .#zig version)"
+          # Release archives and package managers only have tagged releases,
+          # not development builds (e.g. 0.18.0-dev.1327).
+          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The flake's Zig is ${version}, not a tagged release." >&2
+            exit 1
+          fi
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
   zig-build-test:
     name: zig build test (${{ matrix.os }})
+    needs: zig-version
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        # The Linux checksum is from https://ziglang.org/download/index.json,
-        # for the archive matching the runner's architecture (see the install
-        # step). Homebrew and Chocolatey check what they download against
-        # their own checksums instead. Keep the version in sync with
-        # `minimum_zig_version` in build.zig.zon.
-        include:
-          - os: ubuntu-latest # zig-x86_64-linux-0.17.0.tar.xz
-            sha256: 1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026
-          - os: macos-latest
-          - os: windows-latest
+        os:
+          - ubuntu-latest
+          - macos-latest
+          - windows-latest
     runs-on: ${{ matrix.os }}
     env:
-      ZIG_VERSION: 0.17.0
-      SHA256: ${{ matrix.sha256 }}
+      ZIG_VERSION: ${{ needs.zig-version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,9 +96,18 @@ jobs:
       # extract the release archive and add its directory to PATH. The archive
       # is named for the runner's architecture, and extracts to a directory of
       # the same name without the extension.
+      #
+      # The version isn't fixed, so neither is the archive's checksum. Instead,
+      # check its minisign signature against the Zig Software Foundation's key
+      # from https://ziglang.org/download/, and that the signed comment names
+      # this archive, so a validly signed but different one (e.g. an older
+      # release) can't be substituted.
       - name: Install Zig (Linux)
         if: runner.os == 'Linux'
         shell: bash
+        env:
+          # A public key, not a secret, so ripsecrets is told to allow it.
+          ZIG_PUBLIC_KEY: RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U # pragma: allowlist secret
         run: |
           case "${RUNNER_ARCH}" in
             X64) arch=x86_64 ;;
@@ -80,9 +116,19 @@ jobs:
           esac
           name="zig-${arch}-linux-${ZIG_VERSION}"
           archive_path="${RUNNER_TEMP}/${name}.tar.xz"
-          curl --fail --location --silent --show-error --output "${archive_path}" \
-            "https://ziglang.org/download/${ZIG_VERSION}/${name}.tar.xz"
-          echo "${SHA256}  ${archive_path}" | shasum --algorithm 256 --check
+          url="https://ziglang.org/download/${ZIG_VERSION}/${name}.tar.xz"
+          curl --fail --location --silent --show-error --output "${archive_path}" "${url}"
+          curl --fail --location --silent --show-error --output "${archive_path}.minisig" "${url}.minisig"
+          sudo apt-get update --quiet
+          sudo apt-get install --yes --quiet minisign
+          if ! trusted_comment="$(minisign -V -Q -P "${ZIG_PUBLIC_KEY}" -m "${archive_path}" -x "${archive_path}.minisig")"; then
+            echo "Signature verification failed for ${name}.tar.xz" >&2
+            exit 1
+          fi
+          if [[ "${trusted_comment}" != *$'\t'"file:${name}.tar.xz"$'\t'* ]]; then
+            echo "Signature is for a different file: ${trusted_comment}" >&2
+            exit 1
+          fi
           tar --extract --xz --file "${archive_path}" --directory "${RUNNER_TEMP}"
           echo "${RUNNER_TEMP}/${name}" >> "${GITHUB_PATH}"
       # Install the `zig` Homebrew formula
