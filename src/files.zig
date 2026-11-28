@@ -278,6 +278,14 @@ test "fileId: the same for one file's paths, different for other files" {
     try std.testing.expectEqual(@as(?FileId, null), try fileId(io, allocator, tmp.dir, "missing.md"));
 }
 
+test "asUnsigned: reinterprets negative values instead of failing" {
+    // Some platforms' `dev_t` and `ino_t` are signed, so a large device or
+    // inode number can come back negative.
+    try std.testing.expectEqual(@as(u64, 0xffff_ffff), asUnsigned(@as(i32, -1)));
+    try std.testing.expectEqual(@as(u64, 0xffff_ffff_ffff_ffff), asUnsigned(@as(i64, -1)));
+    try std.testing.expectEqual(@as(u64, 42), asUnsigned(@as(u32, 42)));
+}
+
 /// Check that `link.md`, made in a directory holding `a.md` by `makeLink`,
 /// has the same file ID as `a.md`.
 fn expectLinkSameFileId(comptime makeLink: fn (std.Io.Dir, []const u8, []const u8) anyerror!void) !void {
