@@ -45,6 +45,21 @@ pub fn build(b: *std.Build) void {
     unit_tests.root_module.addImport("markz", markz_dep.module("markz"));
     test_step.dependOn(&b.addRunArtifact(unit_tests).step);
 
+    // End-to-end tests, which run the built binary (see test/cli.zig).
+    const cli_options = b.addOptions();
+    cli_options.addOptionPath("senbreak", exe.getEmittedBin());
+    const cli_tests = b.addTest(.{
+        .name = "cli-tests",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("test/cli.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+        .filters = test_filters,
+    });
+    cli_tests.root_module.addOptions("build_options", cli_options);
+    test_step.dependOn(&b.addRunArtifact(cli_tests).step);
+
     // The GFM spec tests are generated from the spec at build time, one per
     // example per mutation (see test/gen_spec_tests.zig), and built as their
     // own test binary with test/spec_check.zig providing the checks.
