@@ -215,19 +215,43 @@ test "writeFileAtomic: keeps the given permissions instead of the default mode" 
     try std.testing.expectEqual(@as(u32, 0o600), stat.permissions.toMode() & 0o777);
 }
 
-test "writeFileInPlace: keeps hard links and truncates shorter contents" {
-    if (builtin.os.tag == .windows) return error.SkipZigTest;
+/// Make `name` in `dir` a symlink to `target`, or skip the test where the
+/// platform can't: Windows without the privilege to create symlinks.
+pub fn symLinkOrSkip(dir: std.Io.Dir, target: []const u8, name: []const u8) !void {
+    dir.symLink(std.testing.io, target, name, .{}) catch |err| switch (err) {
+        error.PermissionDenied => if (builtin.os.tag == .windows) return error.SkipZigTest else return err,
+        else => return err,
+    };
+}
+
+/// Make `name` in `dir` a hard link to `target`, or skip the test where the
+/// platform can't: std doesn't implement hard links on Windows.
+pub fn hardLinkOrSkip(dir: std.Io.Dir, target: []const u8, name: []const u8) !void {
+    dir.hardLink(target, dir, name, std.testing.io, .{}) catch |err| switch (err) {
+        error.OperationUnsupported => return error.SkipZigTest,
+        else => return err,
+    };
+}
+
+test "writeFileInPlace: truncates shorter contents" {
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "A.   B.\n" });
-    try tmp.dir.hardLink("a.md", tmp.dir, "b.md", io, .{});
     try writeFileInPlace(io, tmp.dir, "a.md", "A.\nB.\n");
+    try expectContents(tmp.dir, "a.md", "A.\nB.\n");
+}
 
-    var buf: [32]u8 = undefined;
-    try std.testing.expectEqualStrings("A.\nB.\n", try tmp.dir.readFile(io, "a.md", &buf));
-    try std.testing.expectEqualStrings("A.\nB.\n", try tmp.dir.readFile(io, "b.md", &buf));
+test "writeFileInPlace: keeps hard links" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "A. B.\n" });
+    try hardLinkOrSkip(tmp.dir, "a.md", "b.md");
+    try writeFileInPlace(io, tmp.dir, "a.md", "A.\nB.\n");
+    try expectContents(tmp.dir, "b.md", "A.\nB.\n");
 }
 
 /// Check that the file at `path` in `dir` holds `expected`.
@@ -254,10 +278,9 @@ test "fileId: the same for one file's paths, different for other files" {
     try std.testing.expectEqual(@as(?FileId, null), try fileId(io, allocator, tmp.dir, "missing.md"));
 }
 
-/// Checks that a link to a file, made by `makeLink`, has the file's ID.
-/// Skipped where the link can't be made, e.g. hard links on Windows, which
-/// std doesn't implement there.
-fn expectLinkSameFileId(comptime makeLink: fn (std.Io, std.Io.Dir) anyerror!void) !void {
+/// Check that `link.md`, made in a directory holding `a.md` by `makeLink`,
+/// has the same file ID as `a.md`.
+fn expectLinkSameFileId(comptime makeLink: fn (std.Io.Dir, []const u8, []const u8) anyerror!void) !void {
     if (!file_ids_supported) return error.SkipZigTest;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -267,10 +290,7 @@ fn expectLinkSameFileId(comptime makeLink: fn (std.Io, std.Io.Dir) anyerror!void
     const allocator = arena.allocator();
 
     try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "x" });
-    makeLink(io, tmp.dir) catch |err| switch (err) {
-        error.OperationUnsupported => return error.SkipZigTest,
-        else => return err,
-    };
+    try makeLink(tmp.dir, "a.md", "link.md");
     try std.testing.expectEqual(
         (try fileId(io, allocator, tmp.dir, "a.md")).?,
         (try fileId(io, allocator, tmp.dir, "link.md")).?,
@@ -278,23 +298,14 @@ fn expectLinkSameFileId(comptime makeLink: fn (std.Io, std.Io.Dir) anyerror!void
 }
 
 test "fileId: the same for a hard link" {
-    try expectLinkSameFileId(struct {
-        fn f(io: std.Io, dir: std.Io.Dir) anyerror!void {
-            try dir.hardLink("a.md", dir, "link.md", io, .{});
-        }
-    }.f);
+    try expectLinkSameFileId(hardLinkOrSkip);
 }
 
 test "fileId: the same for a symlink" {
-    try expectLinkSameFileId(struct {
-        fn f(io: std.Io, dir: std.Io.Dir) anyerror!void {
-            try dir.symLink(io, "a.md", "link.md", .{});
-        }
-    }.f);
+    try expectLinkSameFileId(symLinkOrSkip);
 }
 
 test "resolvePath: a symlink resolves to its target" {
-    if (builtin.os.tag == .windows) return error.SkipZigTest;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -302,12 +313,20 @@ test "resolvePath: a symlink resolves to its target" {
     defer arena.deinit();
 
     try tmp.dir.writeFile(io, .{ .sub_path = "target.md", .data = "x" });
-    try tmp.dir.symLink(io, "target.md", "link.md", .{});
+    try symLinkOrSkip(tmp.dir, "target.md", "link.md");
     const resolved = try resolvePath(io, arena.allocator(), tmp.dir, "link.md");
     try std.testing.expectEqualStrings("target.md", std.fs.path.basename(resolved));
 }
 
-fn expectDeduped(sameness: Sameness, paths: []const []const u8, expected: []const []const u8) !void {
+/// The links `expectDeduped` makes to `a.md`, besides `a.md` and `b.md`.
+const TestLinks = struct {
+    /// `sym.md`, a symlink.
+    sym: bool = false,
+    /// `hard.md`, a hard link.
+    hard: bool = false,
+};
+
+fn expectDeduped(sameness: Sameness, links: TestLinks, paths: []const []const u8, expected: []const []const u8) !void {
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -316,33 +335,40 @@ fn expectDeduped(sameness: Sameness, paths: []const []const u8, expected: []cons
 
     try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "x" });
     try tmp.dir.writeFile(io, .{ .sub_path = "b.md", .data = "x" });
-    try tmp.dir.symLink(io, "a.md", "sym.md", .{});
-    try tmp.dir.hardLink("a.md", tmp.dir, "hard.md", io, .{});
+    if (links.sym) try symLinkOrSkip(tmp.dir, "a.md", "sym.md");
+    if (links.hard) try hardLinkOrSkip(tmp.dir, "a.md", "hard.md");
     const unique = try dedupeByFile(io, arena.allocator(), tmp.dir, paths, sameness, null);
     try std.testing.expectEqual(expected.len, unique.len);
     for (expected, unique) |e, u| try std.testing.expectEqualStrings(e, u);
 }
 
-test "dedupeByFile: by location, merges spellings and symlinks but keeps hard links" {
-    if (builtin.os.tag == .windows) return error.SkipZigTest;
-    try expectDeduped(
-        .location,
-        &.{ "a.md", "./a.md", "b.md", "sym.md", "hard.md", "missing.md" },
-        &.{ "a.md", "b.md", "hard.md", "missing.md" },
-    );
+test "dedupeByFile: merges spellings of one path, keeping the first" {
+    for ([_]Sameness{ .location, .file }) |sameness| {
+        try expectDeduped(
+            sameness,
+            .{},
+            &.{ "./a.md", "a.md", "b.md", "missing.md" },
+            &.{ "./a.md", "b.md", "missing.md" },
+        );
+    }
 }
 
-test "dedupeByFile: by file, merges hard links too" {
-    if (builtin.os.tag == .windows or !file_ids_supported) return error.SkipZigTest;
-    try expectDeduped(
-        .file,
-        &.{ "hard.md", "a.md", "./a.md", "b.md", "sym.md", "missing.md" },
-        &.{ "hard.md", "b.md", "missing.md" },
-    );
+test "dedupeByFile: merges a symlink with its target" {
+    for ([_]Sameness{ .location, .file }) |sameness| {
+        try expectDeduped(sameness, .{ .sym = true }, &.{ "sym.md", "a.md", "b.md" }, &.{ "sym.md", "b.md" });
+    }
+}
+
+test "dedupeByFile: by location, keeps hard links" {
+    try expectDeduped(.location, .{ .hard = true }, &.{ "a.md", "hard.md" }, &.{ "a.md", "hard.md" });
+}
+
+test "dedupeByFile: by file, merges hard links" {
+    if (!file_ids_supported) return error.SkipZigTest;
+    try expectDeduped(.file, .{ .hard = true }, &.{ "hard.md", "a.md", "b.md" }, &.{ "hard.md", "b.md" });
 }
 
 test "dedupeByFile: not_a_file is kept once, not matched to a file of that name" {
-    if (builtin.os.tag == .windows) return error.SkipZigTest;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

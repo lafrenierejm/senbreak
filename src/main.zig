@@ -1,5 +1,4 @@
 const std = @import("std");
-const builtin = @import("builtin");
 const markz = @import("markz");
 const clauses = @import("clauses.zig");
 const reflow = @import("reflow.zig");
@@ -244,12 +243,11 @@ test "processFile: --fix --in-place rewrites the same file" {
 }
 
 test "processFile: --fix through a symlink fixes its target and keeps the link" {
-    if (builtin.os.tag == .windows) return error.SkipZigTest;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "A. B.\n" });
-    try tmp.dir.symLink(io, "a.md", "link.md", .{});
+    try files.symLinkOrSkip(tmp.dir, "a.md", "link.md");
 
     try std.testing.expectEqual(FileOutcome{ .fixed = true }, processTmp(tmp.dir, "link.md", true, false, .unlimited));
     try files.expectContents(tmp.dir, "a.md", "A.\nB.\n");
