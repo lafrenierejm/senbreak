@@ -11,16 +11,13 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  nix-build:
-    name: nix build
+  nix:
+    name: nix (${{ matrix.os }})
     strategy:
       matrix:
         os:
           - ubuntu-latest
           - macos-latest
-        package:
-          - foreign
-          - default
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,10 +26,14 @@ jobs:
       - uses: $/.github/actions/setup-nix
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: build
-        env:
-          PACKAGE: ${{ matrix.package }}
-        run: nix build --print-build-logs ".#${PACKAGE}"
+      # Builds the default package with its tests run (the `zig-tests` check)
+      # and runs the pre-commit hooks, among them the check that
+      # build.zig.zon2json-lock is up to date.
+      - name: nix flake check
+        run: nix flake check --print-build-logs
+      # The package shipped outside of Nix, which no check builds.
+      - name: nix build .#foreign
+        run: nix build --print-build-logs .#foreign
   # The Zig version that `zig-build-test` installs, so it tests the same
   # release as the Nix flake does.
   zig-version:
@@ -147,20 +148,6 @@ jobs:
         run: zig version
       - name: zig build test
         run: zig build test --summary all
-  nix-flake-check:
-    name: nix flake check
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: $/.github/actions/setup-nix
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      # Includes the pre-commit hooks, among them the check that
-      # build.zig.zon2json-lock is up to date.
-      - name: check
-        run: nix flake check
   convco:
     name: convco check
     runs-on: ubuntu-latest
