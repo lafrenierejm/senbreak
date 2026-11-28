@@ -368,6 +368,26 @@ test "dedupeByFile: by file, merges hard links" {
     try expectDeduped(.file, .{ .hard = true }, &.{ "hard.md", "a.md", "b.md" }, &.{ "hard.md", "b.md" });
 }
 
+test "dedupeByFile: by file, merges names differing in case on a case-insensitive file system" {
+    if (!file_ids_supported) return error.SkipZigTest;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "x" });
+    // Only where the temp directory's file system ignores case, as it does
+    // by default on Windows and macOS.
+    tmp.dir.access(io, "A.MD", .{}) catch |err| switch (err) {
+        error.FileNotFound => return error.SkipZigTest,
+        else => return err,
+    };
+    const unique = try dedupeByFile(io, arena.allocator(), tmp.dir, &.{ "A.MD", "a.md" }, .file, null);
+    try std.testing.expectEqual(@as(usize, 1), unique.len);
+    try std.testing.expectEqualStrings("A.MD", unique[0]);
+}
+
 test "dedupeByFile: not_a_file is kept once, not matched to a file of that name" {
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
