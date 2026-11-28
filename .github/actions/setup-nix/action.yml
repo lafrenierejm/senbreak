@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://www.schemastore.org/github-action.json
+---
+name: Set up Nix
+description: Install Nix and configure the project's Cachix binary cache.
+inputs:
+  github-token:
+    description: Token for Nix to fetch from GitHub with, to avoid rate limits.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Disable AppArmor
+      if: runner.os == 'Linux'
+      shell: bash
+      run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+    - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      with:
+        github_access_token: ${{ inputs.github-token }}
+    - name: Configure cachix binary cache
+      uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      with:
+        name: lafrenierejm

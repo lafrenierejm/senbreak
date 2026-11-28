@@ -8,11 +8,11 @@ on:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+permissions:
+  contents: read
 jobs:
   nix-build:
     name: nix build
-    permissions:
-      contents: read
     strategy:
       matrix:
         os:
@@ -23,19 +23,12 @@ jobs:
           - default
     runs-on: ${{ matrix.os }}
     steps:
-      - name: Disable AppArmor
-        if: matrix.os == 'ubuntu-latest'
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - uses: $/.github/actions/setup-nix
         with:
-          github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Configure cachix binary cache
-        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
-        with:
-          name: lafrenierejm
+          github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: build
         env:
           PACKAGE: ${{ matrix.package }}
@@ -45,23 +38,15 @@ jobs:
   zig-version:
     name: zig version (Nix flake)
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     outputs:
       version: ${{ steps.zig-version.outputs.version }}
     steps:
-      - name: Disable AppArmor
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - uses: $/.github/actions/setup-nix
         with:
-          github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Configure cachix binary cache
-        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
-        with:
-          name: lafrenierejm
+          github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: zig version
         id: zig-version
         run: |
@@ -76,8 +61,6 @@ jobs:
   zig-build-test:
     name: zig build test (${{ matrix.os }})
     needs: zig-version
-    permissions:
-      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -167,47 +150,30 @@ jobs:
   nix-flake-check:
     name: nix flake check
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
-      - name: Disable AppArmor
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - uses: $/.github/actions/setup-nix
         with:
-          github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Configure cachix binary cache
-        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
-        with:
-          name: lafrenierejm
-      - name: check build.zig.zon2json-lock freshness
-        run: nix run .#check-zig-zon-lock
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      # Includes the pre-commit hooks, among them the check that
+      # build.zig.zon2json-lock is up to date.
       - name: check
         run: nix flake check
   convco:
     name: convco check
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
-      - name: Disable AppArmor
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - uses: $/.github/actions/setup-nix
         with:
-          github_access_token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Configure cachix binary cache
-        uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
-        with:
-          name: lafrenierejm
+          github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: convco check
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          nix develop --command convco check "${BASE_SHA}..${HEAD_SHA}"
+        run: nix run .#convco -- check "${BASE_SHA}..${HEAD_SHA}"
