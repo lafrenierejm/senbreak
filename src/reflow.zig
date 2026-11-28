@@ -623,6 +623,21 @@ test "keeps CRLF line endings when splitting a CRLF line" {
         "> One. Two.\r\n",
         "> One.\r\n> Two.\r\n",
     );
+    try expectFixed(
+        "- One. Two.\r\n- Three. Four.\r\n",
+        "- One.\r\n  Two.\r\n- Three.\r\n  Four.\r\n",
+    );
+    try expectFixed(
+        "1. One. Two.\r\n   > Three. Four.\r\n",
+        "1. One.\r\n   Two.\r\n   > Three.\r\n   > Four.\r\n",
+    );
+}
+
+test "matches each line's own ending when line endings are mixed" {
+    try expectFixed(
+        "One. Two.\nThree. Four.\r\n",
+        "One.\nTwo.\nThree.\r\nFour.\r\n",
+    );
 }
 
 test "leaves already-split text alone" {
