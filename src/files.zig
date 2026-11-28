@@ -230,6 +230,12 @@ test "writeFileInPlace: keeps hard links and truncates shorter contents" {
     try std.testing.expectEqualStrings("A.\nB.\n", try tmp.dir.readFile(io, "b.md", &buf));
 }
 
+/// Check that the file at `path` in `dir` holds `expected`.
+pub fn expectContents(dir: std.Io.Dir, path: []const u8, expected: []const u8) !void {
+    var buf: [64]u8 = undefined;
+    try std.testing.expectEqualStrings(expected, try dir.readFile(std.testing.io, path, &buf));
+}
+
 test "fileId: the same for one file's paths, different for other files" {
     if (!file_ids_supported) return error.SkipZigTest;
     const io = std.testing.io;

@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const markz = @import("markz");
 const clauses = @import("clauses.zig");
 const reflow = @import("reflow.zig");
@@ -182,4 +183,96 @@ test "exitCode: a failed file always fails" {
 
 test "exitCode: --exit-zero ignores findings and changes" {
     try std.testing.expectEqual(@as(u8, 0), exitCode(true, false, true));
+}
+
+/// Run `processFile` on `path` in `dir` with escaping on.
+fn processTmp(dir: std.Io.Dir, path: []const u8, fix: bool, in_place: bool, limit: std.Io.Limit) FileOutcome {
+    return processFile(std.testing.io, std.testing.allocator, dir, path, fix, in_place, true, limit);
+}
+
+test "processFile: checking counts each missing line break and changes nothing" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "a.md", .data = "A. B. C.\n" });
+
+    try std.testing.expectEqual(FileOutcome{ .checked = 2 }, processTmp(tmp.dir, "a.md", false, false, .unlimited));
+    try files.expectContents(tmp.dir, "a.md", "A. B. C.\n");
+}
+
+test "processFile: --fix replaces the file and leaves no temp file behind" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "A. B.\n" });
+
+    try std.testing.expectEqual(FileOutcome{ .fixed = true }, processTmp(tmp.dir, "a.md", true, false, .unlimited));
+    try files.expectContents(tmp.dir, "a.md", "A.\nB.\n");
+
+    var it = tmp.dir.iterate();
+    while (try it.next(io)) |entry| try std.testing.expectEqualStrings("a.md", entry.name);
+}
+
+test "processFile: --fix with nothing to fix leaves the file alone" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "A.\nB.\n" });
+    const before = if (files.file_ids_supported) try files.fileId(io, arena.allocator(), tmp.dir, "a.md") else null;
+
+    for ([_]bool{ false, true }) |in_place| {
+        try std.testing.expectEqual(FileOutcome{ .fixed = false }, processTmp(tmp.dir, "a.md", true, in_place, .unlimited));
+    }
+    try files.expectContents(tmp.dir, "a.md", "A.\nB.\n");
+    // Not replaced by an identical copy either.
+    if (files.file_ids_supported) try std.testing.expectEqual(before, try files.fileId(io, arena.allocator(), tmp.dir, "a.md"));
+}
+
+test "processFile: --fix --in-place rewrites the same file" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "A.   B.\n" });
+    const before = if (files.file_ids_supported) try files.fileId(io, arena.allocator(), tmp.dir, "a.md") else null;
+
+    try std.testing.expectEqual(FileOutcome{ .fixed = true }, processTmp(tmp.dir, "a.md", true, true, .unlimited));
+    try files.expectContents(tmp.dir, "a.md", "A.\nB.\n");
+    if (files.file_ids_supported) try std.testing.expectEqual(before, try files.fileId(io, arena.allocator(), tmp.dir, "a.md"));
+}
+
+test "processFile: --fix through a symlink fixes its target and keeps the link" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "A. B.\n" });
+    try tmp.dir.symLink(io, "a.md", "link.md", .{});
+
+    try std.testing.expectEqual(FileOutcome{ .fixed = true }, processTmp(tmp.dir, "link.md", true, false, .unlimited));
+    try files.expectContents(tmp.dir, "a.md", "A.\nB.\n");
+    var buf: [64]u8 = undefined;
+    const len = try tmp.dir.readLink(io, "link.md", &buf);
+    try std.testing.expectEqualStrings("a.md", buf[0..len]);
+}
+
+test "processFile: a file over the size limit is an error" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "a.md", .data = "A. B.\n" });
+
+    for ([_]bool{ false, true }) |fix| {
+        try std.testing.expectEqual(FileOutcome{ .err = error.StreamTooLong }, processTmp(tmp.dir, "a.md", fix, false, .limited(4)));
+    }
+    try files.expectContents(tmp.dir, "a.md", "A. B.\n");
+}
+
+test "processFile: a missing file is an error" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    for ([_]bool{ false, true }) |fix| {
+        try std.testing.expectEqual(FileOutcome{ .err = error.FileNotFound }, processTmp(tmp.dir, "missing.md", fix, false, .unlimited));
+    }
 }
