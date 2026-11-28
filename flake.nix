@@ -1,6 +1,9 @@
 {
   inputs = {
     nixpkgs.url = "https://channels.nixos.org/nixos-unstable/nixexprs.tar.zst";
+    # A maintained fork of actionlint, which supports GitHub's `uses: $/...`
+    # self-repository syntax (https://github.com/rhysd/actionlint/issues/711).
+    actionlint.url = "github:kjanat/actionlint";
     flake-parts.url = "github:hercules-ci/flake-parts";
     flake-root.url = "github:srid/flake-root";
     git-hooks = {
@@ -116,7 +119,19 @@
             check.enable = true;
             settings.package = pkgs.prek;
             settings.hooks = {
-              actionlint.enable = true;
+              actionlint = {
+                enable = true;
+                package = inputs'.actionlint.packages.actionlint;
+                # The fork fetches a plugin registry, action metadata, and
+                # external linters (e.g. ruff) at run time, which the Nix build
+                # sandbox for `nix flake check` doesn't allow. Offline with
+                # nothing cached, it skips the whole run and exits 0 unless
+                # external linters are disabled too, so pass both flags.
+                args = [
+                  "--offline"
+                  "--no-tools"
+                ];
+              };
               convco.enable = true;
               editorconfig-checker.enable = true;
               end-of-file-fixer.enable = true;
