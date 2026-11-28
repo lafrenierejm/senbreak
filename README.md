@@ -21,7 +21,8 @@ The intent is to make diffs easier to parse for humans.
 The files to process are provided as CLI arguments.
 A path of `-` reads standard input instead, and is reported as `-`.
 To process a file named `-`, pass it as `./-`.
-A file named more than once, under any spelling (`a.md`, `./a.md`, or a symlink to it), is processed once.
+A path that leads to the same place as an earlier one (`a.md` and `./a.md`, or a symlink and its target) is skipped, so that file is processed once, under the first path given.
+Hard links are separate places, so each one given is checked, and fixed, separately.
 
 - The default output reports the number of errors in each file, exiting 0 only if there are no errors in any file.
   Each missing line break is one error, so a line holding three sentences has two.
@@ -49,7 +50,9 @@ A file named more than once, under any spelling (`a.md`, `./a.md`, or a symlink 
   This needs write permission on the file itself rather than on its directory.
   It is not crash-safe.
   The new text is written over the old before the file is cut to length, so the file is never left empty, but an interrupted run can leave the new text followed by the end of the old.
-  Files are still fixed concurrently, except that paths to the same file (e.g. hard links) are fixed one after another, so the file is never rewritten by two at once.
+  Since rewriting one name for a file rewrites them all, any path to a file already given is skipped, including a hard link, the same file through a bind mount, or a name differing only in case on a case-insensitive file system.
+  This uses the device and inode (or volume and file ID) that the OS reports for each file, which `senbreak` asks for on Linux, Windows, macOS, and other platforms where it's linked against libc.
+  Elsewhere, files are fixed one at a time with `--in-place` instead, so a file reached by two paths is never rewritten by both at once.
   It has no effect on standard input.
 - With `--fix`, standard input can't be rewritten, so its fixed text is written to standard output instead.
   The text is written unchanged if nothing needed fixing, so `senbreak --fix - < in.md > out.md` produces a complete file.

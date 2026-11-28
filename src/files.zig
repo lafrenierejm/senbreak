@@ -4,6 +4,7 @@
 //! by it. All of the platform-specific code is here.
 
 const std = @import("std");
+const builtin = @import("builtin");
 
 const max_tmp_name_attempts = 8;
 
@@ -81,28 +82,108 @@ pub fn writeFileInPlace(io: std.Io, cwd: std.Io.Dir, path: []const u8, data: []c
     try file.setLength(io, data.len);
 }
 
-/// Drop every path that names the same file as an earlier one, e.g.
-/// `./a.md` after `a.md`, or a symlink after its target (first occurrence
-/// wins, order preserved). `--fix` reads and rewrites each path from its own
-/// concurrently running task, so processing one file twice would race a
-/// read against a write to it. A path that can't be resolved is kept as is,
-/// so its error is still reported when it's processed. `not_a_file`, if
-/// given, is a path that names no file (e.g. `-` for standard input): it's
-/// kept once, as given, and never matched against a file of that name.
+/// What makes a file the same file however a path reaches it: the device
+/// (or volume) it's on and its inode (or file ID) there.
+pub const FileId = struct {
+    dev: u64,
+    ino: u128,
+};
+
+/// Whether `fileId` can identify files on this platform. Elsewhere,
+/// `dedupeByFile` falls back to comparing resolved paths, which misses hard
+/// links and other aliases, so `main` fixes files in place one at a time.
+pub const file_ids_supported = switch (builtin.os.tag) {
+    .linux, .windows => true,
+    else => builtin.link_libc,
+};
+
+/// Identify the file at `path`, following symlinks, or return null if it
+/// can't be (e.g. it doesn't exist; its error is reported when it's
+/// processed). `std.Io.File.Stat` has an inode number but drops the device
+/// ID the OS reports with it, and an inode number alone is only unique
+/// within one file system, so the OS is asked directly.
+pub fn fileId(io: std.Io, allocator: std.mem.Allocator, cwd: std.Io.Dir, path: []const u8) !?FileId {
+    comptime std.debug.assert(file_ids_supported);
+    switch (builtin.os.tag) {
+        .windows => {
+            const windows = std.os.windows;
+            const file = cwd.openFile(io, path, .{}) catch return null;
+            defer file.close(io);
+            // FILE_ID_INFORMATION, for `FILE.INFORMATION_CLASS.Id`.
+            var info: extern struct { VolumeSerialNumber: u64, FileId: [16]u8 } = undefined;
+            var io_status_block: windows.IO_STATUS_BLOCK = undefined;
+            const status = windows.ntdll.NtQueryInformationFile(file.handle, &io_status_block, &info, @sizeOf(@TypeOf(info)), .Id);
+            if (status != .SUCCESS) return null;
+            return .{ .dev = info.VolumeSerialNumber, .ino = std.mem.readInt(u128, &info.FileId, .little) };
+        },
+        .linux => {
+            const linux = std.os.linux;
+            const path_z = try allocator.dupeSentinel(u8, path, 0);
+            var stx: linux.Statx = undefined;
+            const rc = linux.statx(cwd.handle, path_z, 0, .{ .INO = true }, &stx);
+            if (linux.errno(rc) != .SUCCESS or !stx.mask.INO) return null;
+            return .{ .dev = (@as(u64, stx.dev_major) << 32) | stx.dev_minor, .ino = stx.ino };
+        },
+        else => {
+            const path_z = try allocator.dupeSentinel(u8, path, 0);
+            var st: std.c.Stat = undefined;
+            if (std.c.fstatat(cwd.handle, path_z, &st, 0) != 0) return null;
+            return .{ .dev = asUnsigned(st.dev), .ino = asUnsigned(st.ino) };
+        },
+    }
+}
+
+/// `x`, an integer of any signedness, reinterpreted as unsigned and widened.
+fn asUnsigned(x: anytype) u64 {
+    const bits = @typeInfo(@TypeOf(x)).int.bits;
+    return @as(@Int(.unsigned, bits), @bitCast(x));
+}
+
+/// What makes a later path redundant with an earlier one in `dedupeByFile`.
+pub const Sameness = enum {
+    /// The paths resolve to the same location (`./a.md` and `a.md`, or a
+    /// symlink and its target). Replacing the file at one location doesn't
+    /// change a hard link to it elsewhere, so that link still needs its own
+    /// fix, and checking reports it as `--fix` would treat it.
+    location,
+    /// The paths reach the same file by any means (see `fileId`), including
+    /// hard links, bind mounts, and case variants on a case-insensitive file
+    /// system. Fixing one in place fixes them all.
+    file,
+};
+
+/// Drop every path that is the same as an earlier one by `sameness` (first
+/// occurrence wins, order preserved). Files are processed concurrently, so
+/// processing one twice could race a read against a write to it; with
+/// `--in-place`, one task could fix the text another is halfway through
+/// rewriting.
+///
+/// A path that can't be resolved or identified is kept, so its error is
+/// still reported when it's processed. `not_a_file`, if given, is a path
+/// that names no file (e.g. `-` for standard input): it's kept once, as
+/// given, and never matched against a file of that name. Where
+/// `file_ids_supported` is false, `.file` falls back to `.location`.
 pub fn dedupeByFile(
     io: std.Io,
     allocator: std.mem.Allocator,
     cwd: std.Io.Dir,
     paths: []const []const u8,
+    sameness: Sameness,
     not_a_file: ?[]const u8,
 ) ![]const []const u8 {
-    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    var seen_ids: std.AutoHashMapUnmanaged(FileId, void) = .empty;
+    var seen_paths: std.StringHashMapUnmanaged(void) = .empty;
     var unique: std.ArrayListUnmanaged([]const u8) = .empty;
     for (paths) |path| {
-        // `not_a_file` is kept as given, even if a file of that name exists.
-        const key = if (not_a_file != null and std.mem.eql(u8, path, not_a_file.?)) path else resolvePath(io, allocator, cwd, path) catch path;
-        const entry = try seen.getOrPut(allocator, key);
-        if (entry.found_existing) continue;
+        const found_existing = if (not_a_file != null and std.mem.eql(u8, path, not_a_file.?))
+            (try seen_paths.getOrPut(allocator, path)).found_existing
+        else if (sameness == .location or !file_ids_supported)
+            (try seen_paths.getOrPut(allocator, resolvePath(io, allocator, cwd, path) catch path)).found_existing
+        else if (try fileId(io, allocator, cwd, path)) |id|
+            (try seen_ids.getOrPut(allocator, id)).found_existing
+        else
+            false;
+        if (found_existing) continue;
         try unique.append(allocator, path);
     }
     return unique.toOwnedSlice(allocator);
@@ -119,7 +200,7 @@ pub fn resolvePath(io: std.Io, allocator: std.mem.Allocator, cwd: std.Io.Dir, pa
 }
 
 test "writeFileAtomic: keeps the given permissions instead of the default mode" {
-    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -135,7 +216,7 @@ test "writeFileAtomic: keeps the given permissions instead of the default mode" 
 }
 
 test "writeFileInPlace: keeps hard links and truncates shorter contents" {
-    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -149,8 +230,65 @@ test "writeFileInPlace: keeps hard links and truncates shorter contents" {
     try std.testing.expectEqualStrings("A.\nB.\n", try tmp.dir.readFile(io, "b.md", &buf));
 }
 
+test "fileId: the same for one file's paths, different for other files" {
+    if (!file_ids_supported) return error.SkipZigTest;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "x" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "b.md", .data = "x" });
+
+    const a = (try fileId(io, allocator, tmp.dir, "a.md")).?;
+    try std.testing.expectEqual(a, (try fileId(io, allocator, tmp.dir, "./a.md")).?);
+    try std.testing.expect(!std.meta.eql(a, (try fileId(io, allocator, tmp.dir, "b.md")).?));
+    try std.testing.expectEqual(@as(?FileId, null), try fileId(io, allocator, tmp.dir, "missing.md"));
+}
+
+/// Checks that a link to a file, made by `makeLink`, has the file's ID.
+/// Skipped where the link can't be made, e.g. hard links on Windows, which
+/// std doesn't implement there.
+fn expectLinkSameFileId(comptime makeLink: fn (std.Io, std.Io.Dir) anyerror!void) !void {
+    if (!file_ids_supported) return error.SkipZigTest;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "x" });
+    makeLink(io, tmp.dir) catch |err| switch (err) {
+        error.OperationUnsupported => return error.SkipZigTest,
+        else => return err,
+    };
+    try std.testing.expectEqual(
+        (try fileId(io, allocator, tmp.dir, "a.md")).?,
+        (try fileId(io, allocator, tmp.dir, "link.md")).?,
+    );
+}
+
+test "fileId: the same for a hard link" {
+    try expectLinkSameFileId(struct {
+        fn f(io: std.Io, dir: std.Io.Dir) anyerror!void {
+            try dir.hardLink("a.md", dir, "link.md", io, .{});
+        }
+    }.f);
+}
+
+test "fileId: the same for a symlink" {
+    try expectLinkSameFileId(struct {
+        fn f(io: std.Io, dir: std.Io.Dir) anyerror!void {
+            try dir.symLink(io, "a.md", "link.md", .{});
+        }
+    }.f);
+}
+
 test "resolvePath: a symlink resolves to its target" {
-    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -163,8 +301,7 @@ test "resolvePath: a symlink resolves to its target" {
     try std.testing.expectEqualStrings("target.md", std.fs.path.basename(resolved));
 }
 
-test "dedupeByFile: different spellings of one file are processed once" {
-    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+fn expectDeduped(sameness: Sameness, paths: []const []const u8, expected: []const []const u8) !void {
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -173,16 +310,33 @@ test "dedupeByFile: different spellings of one file are processed once" {
 
     try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "x" });
     try tmp.dir.writeFile(io, .{ .sub_path = "b.md", .data = "x" });
-    try tmp.dir.symLink(io, "a.md", "link.md", .{});
-    const unique = try dedupeByFile(io, arena.allocator(), tmp.dir, &.{ "a.md", "./a.md", "b.md", "link.md", "missing.md" }, null);
-    try std.testing.expectEqual(@as(usize, 3), unique.len);
-    try std.testing.expectEqualStrings("a.md", unique[0]);
-    try std.testing.expectEqualStrings("b.md", unique[1]);
-    try std.testing.expectEqualStrings("missing.md", unique[2]);
+    try tmp.dir.symLink(io, "a.md", "sym.md", .{});
+    try tmp.dir.hardLink("a.md", tmp.dir, "hard.md", io, .{});
+    const unique = try dedupeByFile(io, arena.allocator(), tmp.dir, paths, sameness, null);
+    try std.testing.expectEqual(expected.len, unique.len);
+    for (expected, unique) |e, u| try std.testing.expectEqualStrings(e, u);
+}
+
+test "dedupeByFile: by location, merges spellings and symlinks but keeps hard links" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    try expectDeduped(
+        .location,
+        &.{ "a.md", "./a.md", "b.md", "sym.md", "hard.md", "missing.md" },
+        &.{ "a.md", "b.md", "hard.md", "missing.md" },
+    );
+}
+
+test "dedupeByFile: by file, merges hard links too" {
+    if (builtin.os.tag == .windows or !file_ids_supported) return error.SkipZigTest;
+    try expectDeduped(
+        .file,
+        &.{ "hard.md", "a.md", "./a.md", "b.md", "sym.md", "missing.md" },
+        &.{ "hard.md", "b.md", "missing.md" },
+    );
 }
 
 test "dedupeByFile: not_a_file is kept once, not matched to a file of that name" {
-    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -190,11 +344,13 @@ test "dedupeByFile: not_a_file is kept once, not matched to a file of that name"
     defer arena.deinit();
 
     try tmp.dir.writeFile(io, .{ .sub_path = "-", .data = "x" });
-    const unique = try dedupeByFile(io, arena.allocator(), tmp.dir, &.{ "-", "./-", "-" }, "-");
-    try std.testing.expectEqual(@as(usize, 2), unique.len);
-    try std.testing.expectEqualStrings("-", unique[0]);
-    try std.testing.expectEqualStrings("./-", unique[1]);
-    // Without it, `-` is just another spelling of `./-`.
-    const merged = try dedupeByFile(io, arena.allocator(), tmp.dir, &.{ "-", "./-" }, null);
-    try std.testing.expectEqual(@as(usize, 1), merged.len);
+    for ([_]Sameness{ .location, .file }) |sameness| {
+        const unique = try dedupeByFile(io, arena.allocator(), tmp.dir, &.{ "-", "./-", "-" }, sameness, "-");
+        try std.testing.expectEqual(@as(usize, 2), unique.len);
+        try std.testing.expectEqualStrings("-", unique[0]);
+        try std.testing.expectEqualStrings("./-", unique[1]);
+        // Without it, `-` is just another spelling of `./-`.
+        const merged = try dedupeByFile(io, arena.allocator(), tmp.dir, &.{ "-", "./-" }, sameness, null);
+        try std.testing.expectEqual(@as(usize, 1), merged.len);
+    }
 }
