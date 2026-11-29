@@ -9,6 +9,12 @@ trim_trailing_whitespace = true
 [*.{envrc,sh}]
 indent_style = tab
 
+# zig fmt has no line length limit, so split long lines by hand: a trailing
+# comma puts each item of a list on its own line, and zig fmt keeps a line
+# break after a binary operator such as `and` or `++`.
+[*.zig]
+max_line_length = 88
+
 [*.nix]
 indent_size = 2
 indent_style = space

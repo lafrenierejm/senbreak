@@ -8,7 +8,7 @@ pub const Boundary = struct {
 };
 
 // All abbreviations are copied from pySBD under terms of its MIT license.
-// https://github.com/nipunsadvilkar/pySBD/blob/5905f13be4fc95f407b98392e0ec303617a33d86/pysbd/lang/common/standard.py#L26-L28
+// https://github.com/nipunsadvilkar/pySBD/blob/5905f13be4fc95f407b98392e0ec303617a33d86/pysbd/lang/common/standard.py#L26-L28 // editorconfig-checker-disable-line
 //
 // The general list: a trailing period after any of these is always treated
 // as part of the abbreviation, never a sentence end.
@@ -313,8 +313,8 @@ fn skipClosers(text: []const u8, pos: usize) usize {
             '"', '\'', ')', ']' => i += 1,
             else => {
                 const rest = text[i..];
-                const right_double_quote = std.mem.startsWith(u8, rest, "\u{201D}"); // ”
-                const right_single_quote = std.mem.startsWith(u8, rest, "\u{2019}"); // ’
+                const right_double_quote = std.mem.startsWith(u8, rest, "\u{201D}"); // ” // editorconfig-checker-disable-line
+                const right_single_quote = std.mem.startsWith(u8, rest, "\u{2019}"); // ’ // editorconfig-checker-disable-line
                 if (right_double_quote or right_single_quote) {
                     i += 3;
                 } else return i;
