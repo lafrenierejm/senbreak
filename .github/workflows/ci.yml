@@ -26,6 +26,8 @@ jobs:
       - uses: $/.github/actions/setup-nix
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: zig version
+        run: nix run -- .#zig version
       # Builds the default package with its tests run (the `zig-tests` check)
       # and runs the pre-commit hooks, among them the check that
       # build.zig.zon2json-lock is up to date.
@@ -34,34 +36,8 @@ jobs:
       # The package shipped outside of Nix, which no check builds.
       - name: nix build .#foreign
         run: nix build --print-build-logs .#foreign
-  # The Zig version that `zig-build-test` installs, so it tests the same
-  # release as the Nix flake does.
-  zig-version:
-    name: zig version (Nix flake)
-    runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.zig-version.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: $/.github/actions/setup-nix
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: zig version
-        id: zig-version
-        run: |
-          version="$(nix run -- .#zig version)"
-          # Release archives and package managers only have tagged releases,
-          # not development builds (e.g. 0.18.0-dev.1327).
-          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::The flake's Zig is ${version}, not a tagged release." >&2
-            exit 1
-          fi
-          echo "version=${version}" >> "${GITHUB_OUTPUT}"
   zig-build-test:
     name: zig build test (${{ matrix.os }})
-    needs: zig-version
     strategy:
       fail-fast: false
       matrix:
@@ -70,12 +46,25 @@ jobs:
           - macos-latest
           - windows-latest
     runs-on: ${{ matrix.os }}
-    env:
-      ZIG_VERSION: ${{ needs.zig-version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Test with the oldest Zig release the package says it supports. The
+      # pattern ignores the end of the line, which checkout may give a CRLF
+      # on Windows.
+      - name: Read minimum_zig_version
+        shell: bash
+        run: |
+          version="$(sed -n 's/^ *\.minimum_zig_version = "\([^"]*\)".*/\1/p' build.zig.zon)"
+          echo "${version}"
+          # Release archives and package managers only have tagged releases,
+          # not development builds (e.g. 0.18.0-dev.1327).
+          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error file=build.zig.zon::minimum_zig_version is '${version}', not a tagged release." >&2
+            exit 1
+          fi
+          echo "ZIG_VERSION=${version}" >> "${GITHUB_ENV}"
       # Direct download, per https://ziglang.org/learn/getting-started/#direct:
       # extract the release archive and add its directory to PATH. The archive
       # is named for the runner's architecture, and extracts to a directory of
@@ -132,7 +121,7 @@ jobs:
           series="${ZIG_VERSION%.*}"
           if [[ "${installed}" != "${series}".* ]]; then
             echo "Homebrew's zig formula installed Zig ${installed}, not ${series}.x." >&2
-            echo "Install the zig@${series} formula instead, or update ZIG_VERSION." >&2
+            echo "Install the zig@${series} formula instead, or update minimum_zig_version in build.zig.zon." >&2
             exit 1
           fi
       # Install the `zig` Chocolatey package
