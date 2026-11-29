@@ -117,7 +117,7 @@ pub fn main(init: std.process.Init) !u8 {
     const cwd = std.Io.Dir.cwd();
     const file_size_limit = std.Io.Limit.limited(max_file_size);
 
-    const paths = try files.dedupeByFile(io, arena, cwd, opts.paths);
+    const paths = try files.dedupeByFile(io, arena, cwd, opts.paths, args.stdin_path);
     const futures = try gpa.alloc(std.Io.Future(FileOutcome), paths.len);
     defer gpa.free(futures);
 
