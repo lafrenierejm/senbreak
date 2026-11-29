@@ -1,9 +1,10 @@
 {
   inputs = {
     nixpkgs.url = "https://channels.nixos.org/nixos-unstable/nixexprs.tar.zst";
-    # A maintained fork of actionlint, which supports GitHub's `uses: $/...`
-    # self-repository syntax (https://github.com/rhysd/actionlint/issues/711).
-    actionlint.url = "github:kjanat/actionlint";
+    actionlint = {
+      url = "github:kjanat/actionlint"; # maintained fork of actionlint, which supports GitHub's `uses: $/...`
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     flake-parts.url = "github:hercules-ci/flake-parts";
     flake-root.url = "github:srid/flake-root";
     git-hooks = {
