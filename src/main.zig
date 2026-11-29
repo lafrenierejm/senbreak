@@ -48,28 +48,51 @@ fn processFile(
     const arena = arena_state.allocator();
 
     const from_stdin = std.mem.eql(u8, path, args.stdin_path);
-    const read = if (from_stdin) readStdin(io, arena, max_file_size) else cwd.readFileAlloc(io, path, arena, max_file_size);
+    const read = if (from_stdin)
+        readStdin(io, arena, max_file_size)
+    else
+        cwd.readFileAlloc(io, path, arena, max_file_size);
     const source = read catch |err| return .{ .err = err };
-    var doc = markz.parseWith(arena, source, .{ .gfm = true }) catch |err| return .{ .err = err };
-    const result = reflow.analyze(arena, &doc, .{ .escape = escape }) catch |err| return .{ .err = err };
+    var doc = markz.parseWith(arena, source, .{ .gfm = true }) catch |err|
+        return .{ .err = err };
+    const result = reflow.analyze(arena, &doc, .{ .escape = escape }) catch |err|
+        return .{ .err = err };
 
     if (fix and from_stdin) {
         const changed = result.insertions.len > 0;
-        const output = if (changed) reflow.applyInsertions(arena, source, result.insertions) catch |err| return .{ .err = err } else source;
-        std.Io.File.stdout().writeStreamingAll(io, output) catch |err| return .{ .err = err };
+        const output = if (changed)
+            reflow.applyInsertions(arena, source, result.insertions) catch |err|
+                return .{ .err = err }
+        else
+            source;
+        std.Io.File.stdout().writeStreamingAll(io, output) catch |err|
+            return .{ .err = err };
         return .{ .fixed = changed };
     }
 
     if (fix) {
         if (result.insertions.len == 0) return .{ .fixed = false };
-        const fixed = reflow.applyInsertions(arena, source, result.insertions) catch |err| return .{ .err = err };
+        const fixed =
+            reflow.applyInsertions(arena, source, result.insertions) catch |err|
+                return .{ .err = err };
         if (in_place) {
-            files.writeFileInPlace(io, cwd, path, fixed) catch |err| return .{ .err = err };
+            files.writeFileInPlace(io, cwd, path, fixed) catch |err|
+                return .{ .err = err };
             return .{ .fixed = true };
         }
-        const real_path = files.resolvePath(io, arena, cwd, path) catch |err| return .{ .err = err };
-        const stat = cwd.statFile(io, real_path, .{}) catch |err| return .{ .err = err };
-        files.writeFileAtomic(io, arena, cwd, real_path, fixed, stat.permissions) catch |err| return .{ .err = err };
+        const real_path = files.resolvePath(io, arena, cwd, path) catch |err|
+            return .{ .err = err };
+        const stat = cwd.statFile(io, real_path, .{}) catch |err|
+            return .{ .err = err };
+        files.writeFileAtomic(
+            io,
+            arena,
+            cwd,
+            real_path,
+            fixed,
+            stat.permissions,
+        ) catch |err|
+            return .{ .err = err };
         return .{ .fixed = true };
     }
 
@@ -125,7 +148,14 @@ pub fn main(init: std.process.Init) !u8 {
     const file_size_limit = std.Io.Limit.limited(max_file_size);
 
     const in_place = opts.fix and opts.in_place;
-    const paths = try files.dedupeByFile(io, arena, cwd, opts.paths, if (in_place) .file else .location, args.stdin_path);
+    const paths = try files.dedupeByFile(
+        io,
+        arena,
+        cwd,
+        opts.paths,
+        if (in_place) .file else .location,
+        args.stdin_path,
+    );
     const outcomes = try arena.alloc(FileOutcome, paths.len);
 
     if (in_place and !files.file_ids_supported) {
@@ -133,7 +163,16 @@ pub fn main(init: std.process.Init) !u8 {
         // paths to one file could be fixed in place at once. One at a time,
         // the second just finds nothing left to fix.
         for (paths, outcomes) |path, *outcome| {
-            outcome.* = processFile(io, gpa, cwd, path, opts.fix, opts.in_place, opts.escape, file_size_limit);
+            outcome.* = processFile(
+                io,
+                gpa,
+                cwd,
+                path,
+                opts.fix,
+                opts.in_place,
+                opts.escape,
+                file_size_limit,
+            );
         }
     } else {
         const futures = try gpa.alloc(std.Io.Future(FileOutcome), paths.len);
@@ -144,7 +183,20 @@ pub fn main(init: std.process.Init) !u8 {
         // so let the Io implementation overlap their I/O instead of
         // processing sequentially.
         for (paths, futures) |path, *future| {
-            future.* = std.Io.async(io, processFile, .{ io, gpa, cwd, path, opts.fix, opts.in_place, opts.escape, file_size_limit });
+            future.* = std.Io.async(
+                io,
+                processFile,
+                .{
+                    io,
+                    gpa,
+                    cwd,
+                    path,
+                    opts.fix,
+                    opts.in_place,
+                    opts.escape,
+                    file_size_limit,
+                },
+            );
         }
         for (futures, outcomes) |*future, *outcome| outcome.* = future.await(io);
     }
@@ -185,16 +237,37 @@ test "exitCode: --exit-zero ignores findings and changes" {
 }
 
 /// Run `processFile` on `path` in `dir` with escaping on.
-fn processTmp(dir: std.Io.Dir, path: []const u8, fix: bool, in_place: bool, limit: std.Io.Limit) FileOutcome {
-    return processFile(std.testing.io, std.testing.allocator, dir, path, fix, in_place, true, limit);
+fn processTmp(
+    dir: std.Io.Dir,
+    path: []const u8,
+    fix: bool,
+    in_place: bool,
+    limit: std.Io.Limit,
+) FileOutcome {
+    return processFile(
+        std.testing.io,
+        std.testing.allocator,
+        dir,
+        path,
+        fix,
+        in_place,
+        true,
+        limit,
+    );
 }
 
 test "processFile: checking counts each missing line break and changes nothing" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "a.md", .data = "A. B. C.\n" });
+    try tmp.dir.writeFile(
+        std.testing.io,
+        .{ .sub_path = "a.md", .data = "A. B. C.\n" },
+    );
 
-    try std.testing.expectEqual(FileOutcome{ .checked = 2 }, processTmp(tmp.dir, "a.md", false, false, .unlimited));
+    try std.testing.expectEqual(
+        FileOutcome{ .checked = 2 },
+        processTmp(tmp.dir, "a.md", false, false, .unlimited),
+    );
     try files.expectContents(tmp.dir, "a.md", "A. B. C.\n");
 }
 
@@ -204,11 +277,17 @@ test "processFile: --fix replaces the file and leaves no temp file behind" {
     defer tmp.cleanup();
     try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "A. B.\n" });
 
-    try std.testing.expectEqual(FileOutcome{ .fixed = true }, processTmp(tmp.dir, "a.md", true, false, .unlimited));
+    try std.testing.expectEqual(
+        FileOutcome{ .fixed = true },
+        processTmp(tmp.dir, "a.md", true, false, .unlimited),
+    );
     try files.expectContents(tmp.dir, "a.md", "A.\nB.\n");
 
     var it = tmp.dir.iterate();
-    while (try it.next(io)) |entry| try std.testing.expectEqualStrings("a.md", entry.name);
+    while (try it.next(io)) |entry| try std.testing.expectEqualStrings(
+        "a.md",
+        entry.name,
+    );
 }
 
 test "processFile: --fix with nothing to fix leaves the file alone" {
@@ -218,14 +297,23 @@ test "processFile: --fix with nothing to fix leaves the file alone" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "A.\nB.\n" });
-    const before = if (files.file_ids_supported) try files.fileId(io, arena.allocator(), tmp.dir, "a.md") else null;
+    const before = if (files.file_ids_supported)
+        try files.fileId(io, arena.allocator(), tmp.dir, "a.md")
+    else
+        null;
 
     for ([_]bool{ false, true }) |in_place| {
-        try std.testing.expectEqual(FileOutcome{ .fixed = false }, processTmp(tmp.dir, "a.md", true, in_place, .unlimited));
+        try std.testing.expectEqual(
+            FileOutcome{ .fixed = false },
+            processTmp(tmp.dir, "a.md", true, in_place, .unlimited),
+        );
     }
     try files.expectContents(tmp.dir, "a.md", "A.\nB.\n");
     // Not replaced by an identical copy either.
-    if (files.file_ids_supported) try std.testing.expectEqual(before, try files.fileId(io, arena.allocator(), tmp.dir, "a.md"));
+    if (files.file_ids_supported) try std.testing.expectEqual(
+        before,
+        try files.fileId(io, arena.allocator(), tmp.dir, "a.md"),
+    );
 }
 
 test "processFile: --fix --in-place rewrites the same file" {
@@ -235,11 +323,20 @@ test "processFile: --fix --in-place rewrites the same file" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "A.   B.\n" });
-    const before = if (files.file_ids_supported) try files.fileId(io, arena.allocator(), tmp.dir, "a.md") else null;
+    const before = if (files.file_ids_supported)
+        try files.fileId(io, arena.allocator(), tmp.dir, "a.md")
+    else
+        null;
 
-    try std.testing.expectEqual(FileOutcome{ .fixed = true }, processTmp(tmp.dir, "a.md", true, true, .unlimited));
+    try std.testing.expectEqual(
+        FileOutcome{ .fixed = true },
+        processTmp(tmp.dir, "a.md", true, true, .unlimited),
+    );
     try files.expectContents(tmp.dir, "a.md", "A.\nB.\n");
-    if (files.file_ids_supported) try std.testing.expectEqual(before, try files.fileId(io, arena.allocator(), tmp.dir, "a.md"));
+    if (files.file_ids_supported) try std.testing.expectEqual(
+        before,
+        try files.fileId(io, arena.allocator(), tmp.dir, "a.md"),
+    );
 }
 
 test "processFile: --fix through a symlink fixes its target and keeps the link" {
@@ -249,7 +346,10 @@ test "processFile: --fix through a symlink fixes its target and keeps the link" 
     try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "A. B.\n" });
     try files.symLinkOrSkip(tmp.dir, "a.md", "link.md");
 
-    try std.testing.expectEqual(FileOutcome{ .fixed = true }, processTmp(tmp.dir, "link.md", true, false, .unlimited));
+    try std.testing.expectEqual(
+        FileOutcome{ .fixed = true },
+        processTmp(tmp.dir, "link.md", true, false, .unlimited),
+    );
     try files.expectContents(tmp.dir, "a.md", "A.\nB.\n");
     var buf: [64]u8 = undefined;
     const len = try tmp.dir.readLink(io, "link.md", &buf);
@@ -262,7 +362,10 @@ test "processFile: a file over the size limit is an error" {
     try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "a.md", .data = "A. B.\n" });
 
     for ([_]bool{ false, true }) |fix| {
-        try std.testing.expectEqual(FileOutcome{ .err = error.StreamTooLong }, processTmp(tmp.dir, "a.md", fix, false, .limited(4)));
+        try std.testing.expectEqual(
+            FileOutcome{ .err = error.StreamTooLong },
+            processTmp(tmp.dir, "a.md", fix, false, .limited(4)),
+        );
     }
     try files.expectContents(tmp.dir, "a.md", "A. B.\n");
 }
@@ -271,6 +374,9 @@ test "processFile: a missing file is an error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     for ([_]bool{ false, true }) |fix| {
-        try std.testing.expectEqual(FileOutcome{ .err = error.FileNotFound }, processTmp(tmp.dir, "missing.md", fix, false, .unlimited));
+        try std.testing.expectEqual(
+            FileOutcome{ .err = error.FileNotFound },
+            processTmp(tmp.dir, "missing.md", fix, false, .unlimited),
+        );
     }
 }

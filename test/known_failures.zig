@@ -12,7 +12,11 @@ const Mutation = @import("gfm_spec.zig").Mutation;
 /// relies on that order to binary search.
 pub const entries = [_]KnownFailure{};
 
-pub const KnownFailure = struct { number: usize, mutation: Mutation, reason: FailureReason };
+pub const KnownFailure = struct {
+    number: usize,
+    mutation: Mutation,
+    reason: FailureReason,
+};
 
 /// Why an entry in `entries` fails.
 pub const FailureReason = enum {
@@ -35,10 +39,19 @@ comptime {
     if (0 < entries.len) {
         // Pair each entry with the next.
         for (entries[0 .. entries.len - 1], entries[1..]) |prev, next| {
-            const in_order = compareKey(.{ .number = prev.number, .mutation = prev.mutation }, next) == .lt;
+            const in_order = compareKey(
+                .{ .number = prev.number, .mutation = prev.mutation },
+                next,
+            ) == .lt;
             if (!in_order) @compileError(std.fmt.comptimePrint(
-                "known failures must be in strictly increasing (number, mutation) order: example {d} ({s}) is followed by example {d} ({s})",
-                .{ prev.number, @tagName(prev.mutation), next.number, @tagName(next.mutation) },
+                "known failures must be in strictly increasing (number, mutation) " ++
+                    "order: example {d} ({s}) is followed by example {d} ({s})",
+                .{
+                    prev.number,
+                    @tagName(prev.mutation),
+                    next.number,
+                    @tagName(next.mutation),
+                },
             ));
         }
     }
@@ -58,6 +71,11 @@ pub fn lookup(number: usize, mutation: Mutation) ?Found {
     if (entries.len == 0) return null;
 
     const key: InputKey = .{ .number = number, .mutation = mutation };
-    const i = std.sort.binarySearch(KnownFailure, &entries, key, compareKey) orelse return null;
+    const i = std.sort.binarySearch(
+        KnownFailure,
+        &entries,
+        key,
+        compareKey,
+    ) orelse return null;
     return .{ .index = i, .reason = entries[i].reason };
 }

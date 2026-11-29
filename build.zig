@@ -4,7 +4,8 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
-    const markz_dep = b.dependency("markz", .{ .target = target, .optimize = optimize });
+    const markz_dep =
+        b.dependency("markz", .{ .target = target, .optimize = optimize });
 
     const exe = b.addExecutable(.{
         .name = "senbreak",
@@ -32,7 +33,10 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run unit tests");
     // `zig build test` only reports totals. Run the installed binary directly
     // to see each skipped (or failed) spec test by name.
-    const spec_tests_step = b.step("spec-tests", "Install the GFM spec test binary to zig-out/bin/spec_tests");
+    const spec_tests_step = b.step(
+        "spec-tests",
+        "Install the GFM spec test binary to zig-out/bin/spec_tests",
+    );
 
     const unit_tests = b.addTest(.{
         .root_module = b.createModule(.{

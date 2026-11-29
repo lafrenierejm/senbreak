@@ -12,7 +12,8 @@ pub const Mutation = enum {
     /// The example exactly as the spec gives it.
     none,
     /// Add "Lead clause. " before every line
-    /// A split moves the line's own leading syntax (a list marker, "#", ">", a fence, ...) to the start of a line.
+    /// A split moves the line's own leading syntax
+    /// (a list marker, "#", ">", a fence, ...) to the start of a line.
     prefix_lines,
     /// Add " Tail clause." after every line, splitting before hard breaks, lazy
     /// continuations, table cells, and the ends of list and quote lines.
@@ -75,7 +76,13 @@ pub const ExampleIterator = struct {
                 .number = self.number,
                 .section = self.section,
                 .extension = extension,
-                .markdown = try std.mem.replaceOwned(u8, self.arena, markdown.items, "→", "\t"),
+                .markdown = try std.mem.replaceOwned(
+                    u8,
+                    self.arena,
+                    markdown.items,
+                    "→",
+                    "\t",
+                ),
             };
         }
         return null;

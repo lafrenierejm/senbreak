@@ -49,7 +49,11 @@ pub const Options = struct {
 /// Front matter (see `frontMatterEnd`) isn't Markdown, but markz parses it
 /// as if it were, e.g. a YAML block as a paragraph. Any top-level block that
 /// starts inside it is skipped.
-pub fn analyze(allocator: std.mem.Allocator, doc: *const markz.Document, options: Options) !AnalyzeResult {
+pub fn analyze(
+    allocator: std.mem.Allocator,
+    doc: *const markz.Document,
+    options: Options,
+) !AnalyzeResult {
     var candidates: std.ArrayListUnmanaged(Insertion) = .empty;
     defer candidates.deinit(allocator);
     var events_buf: std.ArrayListUnmanaged(markz.Event) = .empty;
@@ -66,7 +70,12 @@ pub fn analyze(allocator: std.mem.Allocator, doc: *const markz.Document, options
         try walkBlock(allocator, doc, c, &cursor, &candidates, &events_buf, true, true);
     }
 
-    return .{ .insertions = try keepRenderPreserving(allocator, doc, candidates.items, options) };
+    return .{ .insertions = try keepRenderPreserving(
+        allocator,
+        doc,
+        candidates.items,
+        options,
+    ) };
 }
 
 /// The offset just past a front matter block at the very start of
@@ -136,7 +145,12 @@ fn trimLineEnd(line: []const u8) []const u8 {
 /// "1." is also broken off, since an empty list item can't interrupt a
 /// paragraph). Rejected candidates are retried until a round accepts none,
 /// so the result is the same as running the fixer on its own output.
-fn keepRenderPreserving(allocator: std.mem.Allocator, doc: *const markz.Document, candidates: []Insertion, options: Options) ![]Insertion {
+fn keepRenderPreserving(
+    allocator: std.mem.Allocator,
+    doc: *const markz.Document,
+    candidates: []Insertion,
+    options: Options,
+) ![]Insertion {
     if (candidates.len == 0) return allocator.alloc(Insertion, 0);
 
     const original = try markz.renderHtml(allocator, doc);
@@ -161,8 +175,12 @@ fn keepRenderPreserving(allocator: std.mem.Allocator, doc: *const markz.Document
         // The new line runs to the next candidate (assumed accepted too) or
         // to the end of the current line.
         const start = c.at + c.len;
-        const line_end = std.mem.indexOfScalarPos(u8, doc.source, start, '\n') orelse doc.source.len;
-        const end = if (i + 1 < candidates.len) @min(candidates[i + 1].at, line_end) else line_end;
+        const line_end =
+            std.mem.indexOfScalarPos(u8, doc.source, start, '\n') orelse doc.source.len;
+        const end = if (i + 1 < candidates.len)
+            @min(candidates[i + 1].at, line_end)
+        else
+            line_end;
         const line = doc.source[start..end];
         if (try continuesParagraph(&check.scratch, line, null)) {
             try pending.append(allocator, i);
@@ -209,7 +227,11 @@ const RenderCheck = struct {
 
     /// Accept `range` (indices into `candidates`) if applying it alongside
     /// everything already accepted renders the same; otherwise bisect it.
-    fn acceptRange(self: *RenderCheck, allocator: std.mem.Allocator, range: []const usize) !void {
+    fn acceptRange(
+        self: *RenderCheck,
+        allocator: std.mem.Allocator,
+        range: []const usize,
+    ) !void {
         for (range) |i| self.keep[i] = true;
         if (try self.rendersSame(allocator)) return;
         for (range) |i| self.keep[i] = false;
@@ -240,12 +262,20 @@ const RenderCheck = struct {
 /// the paragraph into something else, like a setext heading or table). If
 /// `escape` is set, a backslash is written before that offset in `line`, as
 /// `Insertion.escape` would.
-fn continuesParagraph(scratch: *std.heap.ArenaAllocator, line: []const u8, escape: ?usize) !bool {
+fn continuesParagraph(
+    scratch: *std.heap.ArenaAllocator,
+    line: []const u8,
+    escape: ?usize,
+) !bool {
     defer _ = scratch.reset(.retain_capacity);
     const arena = scratch.allocator();
     const split = escape orelse line.len;
     const backslash: []const u8 = if (escape != null) "\\" else "";
-    const probe = try std.mem.concat(arena, u8, &.{ "p\n", line[0..split], backslash, line[split..] });
+    const probe = try std.mem.concat(
+        arena,
+        u8,
+        &.{ "p\n", line[0..split], backslash, line[split..] },
+    );
     const doc = try markz.parseWith(arena, probe, .{ .gfm = true });
     const first = doc.root.first_child orelse return false;
     return first.tag == .paragraph and first.next == null;
@@ -307,7 +337,8 @@ fn eqlCollapsingWhitespace(a: []const u8, b: []const u8) bool {
 /// Whether `html` (starting at a '<') opens or closes an element whose
 /// whitespace is rendered as written rather than collapsed.
 fn preformattedTagDelta(html: []const u8) enum { open, close, none } {
-    const preformatted_tags = [_][]const u8{ "pre", "textarea", "listing", "xmp", "plaintext" };
+    const preformatted_tags =
+        [_][]const u8{ "pre", "textarea", "listing", "xmp", "plaintext" };
     const closing = html.len > 1 and html[1] == '/';
     const name_start: usize = if (closing) 2 else 1;
     for (preformatted_tags) |tag| {
@@ -315,7 +346,8 @@ fn preformattedTagDelta(html: []const u8) enum { open, close, none } {
         if (html.len <= name_end) continue;
         if (!std.ascii.eqlIgnoreCase(html[name_start..name_end], tag)) continue;
         const after = html[name_end];
-        if (after == '>' or after == '/' or isHtmlSpace(after)) return if (closing) .close else .open;
+        if (after == '>' or after == '/' or isHtmlSpace(after))
+            return if (closing) .close else .open;
     }
     return .none;
 }
@@ -326,7 +358,11 @@ fn isHtmlSpace(c: u8) bool {
 
 /// Apply `insertions` (must be sorted ascending by `at`) to `source`,
 /// producing the fixed file contents.
-pub fn applyInsertions(allocator: std.mem.Allocator, source: []const u8, insertions: []const Insertion) ![]u8 {
+pub fn applyInsertions(
+    allocator: std.mem.Allocator,
+    source: []const u8,
+    insertions: []const Insertion,
+) ![]u8 {
     var out: std.ArrayListUnmanaged(u8) = .empty;
     defer out.deinit(allocator);
 
@@ -378,17 +414,35 @@ fn walkBlock(
             } else doc.source.len;
             events_buf.clearRetainingCapacity();
             try collectParagraphEvents(allocator, node, events_buf);
-            try processParagraph(allocator, doc, doc.source[0..limit], events_buf.items, cursor, insertions, at_top_level);
+            try processParagraph(
+                allocator,
+                doc,
+                doc.source[0..limit],
+                events_buf.items,
+                cursor,
+                insertions,
+                at_top_level,
+            );
         },
         .document, .block_quote, .list, .list_item => {
             // Once nested in a block quote or list, a paragraph's true line
             // prefix (the quote marker or list continuation indent) can't
             // be assumed empty, unlike top-level content.
             const child_at_top_level = at_top_level and node.tag == .document;
-            const child_spans_are_offsets = spans_are_offsets and node.tag != .list_item;
+            const child_spans_are_offsets =
+                spans_are_offsets and node.tag != .list_item;
             var child = node.first_child;
             while (child) |c| {
-                try walkBlock(allocator, doc, c, cursor, insertions, events_buf, child_at_top_level, child_spans_are_offsets);
+                try walkBlock(
+                    allocator,
+                    doc,
+                    c,
+                    cursor,
+                    insertions,
+                    events_buf,
+                    child_at_top_level,
+                    child_spans_are_offsets,
+                );
                 child = c.next;
             }
         },
@@ -399,7 +453,11 @@ fn walkBlock(
     }
 }
 
-fn collectParagraphEvents(allocator: std.mem.Allocator, para: *markz.Node, out: *std.ArrayListUnmanaged(markz.Event)) !void {
+fn collectParagraphEvents(
+    allocator: std.mem.Allocator,
+    para: *markz.Node,
+    out: *std.ArrayListUnmanaged(markz.Event),
+) !void {
     var iter = markz.TreeIterator.init(para);
     while (iter.next()) |event| {
         try out.append(allocator, event);
@@ -475,7 +533,13 @@ fn processParagraph(
         }
 
         const is_text_like = switch (node.tag) {
-            .text, .code_span, .autolink, .html_inline, .critic_comment, .obsidian_tag => true,
+            .text,
+            .code_span,
+            .autolink,
+            .html_inline,
+            .critic_comment,
+            .obsidian_tag,
+            => true,
             else => false,
         };
         if (!is_text_like) continue;
@@ -496,7 +560,9 @@ fn processParagraph(
         };
 
         if (line_prefix == null and node.tag == .text and !seen_markup_since_break) {
-            const line_start = if (std.mem.lastIndexOfScalar(u8, doc.source[0..real_start], '\n')) |p| p + 1 else 0;
+            const preceding = doc.source[0..real_start];
+            const newline = std.mem.lastIndexOfScalar(u8, preceding, '\n');
+            const line_start = if (newline) |p| p + 1 else 0;
             const raw_prefix = doc.source[line_start..real_start];
             line_prefix = try continuationPrefix(allocator, raw_prefix);
         }
@@ -511,7 +577,10 @@ fn processParagraph(
         try clauses.findBoundaries(allocator, text, &boundaries);
         if (line_prefix == null) continue;
         for (boundaries.items) |b| {
-            const has_more_after = if (b.end < text.len) true else hasMoreContentAfter(events, idx);
+            const has_more_after = if (b.end < text.len)
+                true
+            else
+                hasMoreContentAfter(events, idx);
             if (!has_more_after) continue;
             // A boundary is a run of spaces, which are never escaped, so its
             // source span is exactly as long as its decoded one.
@@ -528,7 +597,8 @@ fn processParagraph(
 
 /// True if the line containing `pos` ends with "\r\n".
 fn lineEndsWithCr(source: []const u8, pos: usize) bool {
-    const line_end = std.mem.indexOfScalarPos(u8, source, pos, '\n') orelse return false;
+    const line_end =
+        std.mem.indexOfScalarPos(u8, source, pos, '\n') orelse return false;
     return line_end > 0 and source[line_end - 1] == '\r';
 }
 
@@ -538,7 +608,12 @@ fn lineEndsWithCr(source: []const u8, pos: usize) bool {
 /// the source decodes to "*" in `text`. `offsets` (`text.len + 1` long)
 /// receives the source offset of each byte of `text` and, last, the end of
 /// the match, so positions found in `text` can be mapped back to `source`.
-fn findText(source: []const u8, from: usize, text: []const u8, offsets: []usize) ?usize {
+fn findText(
+    source: []const u8,
+    from: usize,
+    text: []const u8,
+    offsets: []usize,
+) ?usize {
     var start = from;
     while (start < source.len) : (start += 1) {
         if (matchText(source, start, text, offsets)) return start;
@@ -546,12 +621,19 @@ fn findText(source: []const u8, from: usize, text: []const u8, offsets: []usize)
     return null;
 }
 
-fn matchText(source: []const u8, start: usize, text: []const u8, offsets: []usize) bool {
+fn matchText(
+    source: []const u8,
+    start: usize,
+    text: []const u8,
+    offsets: []usize,
+) bool {
     var i = start;
     for (text, 0..) |c, k| {
         if (i >= source.len) return false;
         offsets[k] = i;
-        if (source[i] == '\\' and i + 1 < source.len and std.ascii.isPunctuation(source[i + 1])) {
+        if (source[i] == '\\' and i + 1 < source.len and std.ascii.isPunctuation(
+            source[i + 1],
+        )) {
             if (source[i + 1] != c) return false;
             i += 2;
         } else {
@@ -851,18 +933,28 @@ test "text found in an earlier multi-line code span splits the later paragraph" 
 }
 
 test "YAML front matter is left untouched" {
-    const front_matter = "---\ntitle: Hello\nsummary: First. Second.\ntags:\n- foo. Bar\n---\n";
-    try expectFixed(front_matter ++ "\nBody. Text.\n", front_matter ++ "\nBody.\nText.\n");
+    const front_matter =
+        "---\ntitle: Hello\nsummary: First. Second.\ntags:\n- foo. Bar\n---\n";
+    try expectFixed(
+        front_matter ++ "\nBody. Text.\n",
+        front_matter ++ "\nBody.\nText.\n",
+    );
 }
 
 test "YAML front matter closed by '...' is left untouched" {
     const front_matter = "---\nsummary: First. Second.\n...\n";
-    try expectFixed(front_matter ++ "\nBody. Text.\n", front_matter ++ "\nBody.\nText.\n");
+    try expectFixed(
+        front_matter ++ "\nBody. Text.\n",
+        front_matter ++ "\nBody.\nText.\n",
+    );
 }
 
 test "TOML front matter is left untouched" {
     const front_matter = "+++\nsummary = \"First. Second.\"\n+++\n";
-    try expectFixed(front_matter ++ "\nBody. Text.\n", front_matter ++ "\nBody.\nText.\n");
+    try expectFixed(
+        front_matter ++ "\nBody. Text.\n",
+        front_matter ++ "\nBody.\nText.\n",
+    );
 }
 
 test "CRLF front matter is left untouched" {

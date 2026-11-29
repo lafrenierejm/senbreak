@@ -17,7 +17,12 @@ const Result = struct {
 };
 
 /// Run `senbreak` with `args` in `dir`, feeding it `stdin` (or nothing).
-fn senbreak(arena: std.mem.Allocator, dir: std.Io.Dir, args: []const []const u8, stdin: []const u8) !Result {
+fn senbreak(
+    arena: std.mem.Allocator,
+    dir: std.Io.Dir,
+    args: []const []const u8,
+    stdin: []const u8,
+) !Result {
     const exe = if (std.fs.path.isAbsolute(build_options.senbreak))
         build_options.senbreak
     else
@@ -44,7 +49,12 @@ fn senbreak(arena: std.mem.Allocator, dir: std.Io.Dir, args: []const []const u8,
 
     var multi_reader_buffer: std.Io.File.MultiReader.Buffer(2) = undefined;
     var multi_reader: std.Io.File.MultiReader = undefined;
-    multi_reader.init(arena, io, multi_reader_buffer.toStreams(), &.{ child.stdout.?, child.stderr.? });
+    multi_reader.init(
+        arena,
+        io,
+        multi_reader_buffer.toStreams(),
+        &.{ child.stdout.?, child.stderr.? },
+    );
     defer multi_reader.deinit();
     while (multi_reader.fill(64, .none)) |_| {} else |err| switch (err) {
         error.EndOfStream => {},
@@ -68,7 +78,12 @@ fn senbreak(arena: std.mem.Allocator, dir: std.Io.Dir, args: []const []const u8,
 }
 
 /// Run `senbreak` and check everything it returned.
-fn expectRun(dir: std.Io.Dir, args: []const []const u8, stdin: []const u8, expected: Result) !void {
+fn expectRun(
+    dir: std.Io.Dir,
+    args: []const []const u8,
+    stdin: []const u8,
+    expected: Result,
+) !void {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const result = try senbreak(arena.allocator(), dir, args, stdin);
@@ -79,7 +94,12 @@ fn expectRun(dir: std.Io.Dir, args: []const []const u8, stdin: []const u8, expec
 
 /// Run `senbreak`, checking its exit code and that its standard error
 /// starts with `stderr_prefix`.
-fn expectRunPrefix(dir: std.Io.Dir, args: []const []const u8, code: u8, stderr_prefix: []const u8) !void {
+fn expectRunPrefix(
+    dir: std.Io.Dir,
+    args: []const []const u8,
+    code: u8,
+    stderr_prefix: []const u8,
+) !void {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const result = try senbreak(arena.allocator(), dir, args, "");
@@ -112,7 +132,12 @@ test "checking exits 0 when no file has errors" {
     defer tmp.cleanup();
     try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "A.\nB.\n" });
 
-    try expectRun(tmp.dir, &.{"a.md"}, "", .{ .code = 0, .stdout = "", .stderr = "a.md: 0 error(s)\n" });
+    try expectRun(
+        tmp.dir,
+        &.{"a.md"},
+        "",
+        .{ .code = 0, .stdout = "", .stderr = "a.md: 0 error(s)\n" },
+    );
 }
 
 test "--exit-zero exits 0 despite errors" {
@@ -120,8 +145,18 @@ test "--exit-zero exits 0 despite errors" {
     defer tmp.cleanup();
     try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "A. B.\n" });
 
-    try expectRun(tmp.dir, &.{ "--exit-zero", "a.md" }, "", .{ .code = 0, .stdout = "", .stderr = "a.md: 1 error(s)\n" });
-    try expectRun(tmp.dir, &.{ "--exit-zero", "--fix", "a.md" }, "", .{ .code = 0, .stdout = "", .stderr = "" });
+    try expectRun(
+        tmp.dir,
+        &.{ "--exit-zero", "a.md" },
+        "",
+        .{ .code = 0, .stdout = "", .stderr = "a.md: 1 error(s)\n" },
+    );
+    try expectRun(
+        tmp.dir,
+        &.{ "--exit-zero", "--fix", "a.md" },
+        "",
+        .{ .code = 0, .stdout = "", .stderr = "" },
+    );
     try expectContents(tmp.dir, "a.md", "A.\nB.\n");
 }
 
@@ -131,10 +166,20 @@ test "--fix rewrites files silently, exiting 1 only if one changed" {
     try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "A. B.\n" });
     try tmp.dir.writeFile(io, .{ .sub_path = "b.md", .data = "A.\nB.\n" });
 
-    try expectRun(tmp.dir, &.{ "--fix", "a.md", "b.md" }, "", .{ .code = 1, .stdout = "", .stderr = "" });
+    try expectRun(
+        tmp.dir,
+        &.{ "--fix", "a.md", "b.md" },
+        "",
+        .{ .code = 1, .stdout = "", .stderr = "" },
+    );
     try expectContents(tmp.dir, "a.md", "A.\nB.\n");
     try expectContents(tmp.dir, "b.md", "A.\nB.\n");
-    try expectRun(tmp.dir, &.{ "--fix", "a.md", "b.md" }, "", .{ .code = 0, .stdout = "", .stderr = "" });
+    try expectRun(
+        tmp.dir,
+        &.{ "--fix", "a.md", "b.md" },
+        "",
+        .{ .code = 0, .stdout = "", .stderr = "" },
+    );
 }
 
 test "--fix --in-place rewrites a file once through each of its hard links" {
@@ -147,7 +192,12 @@ test "--fix --in-place rewrites a file once through each of its hard links" {
         else => return err,
     };
 
-    try expectRun(tmp.dir, &.{ "--fix", "--in-place", "a.md", "b.md" }, "", .{ .code = 1, .stdout = "", .stderr = "" });
+    try expectRun(
+        tmp.dir,
+        &.{ "--fix", "--in-place", "a.md", "b.md" },
+        "",
+        .{ .code = 1, .stdout = "", .stderr = "" },
+    );
     try expectContents(tmp.dir, "b.md", "A.\nB.\n");
 }
 
@@ -156,24 +206,49 @@ test "a path repeated under another spelling is reported once" {
     defer tmp.cleanup();
     try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "A. B.\n" });
 
-    try expectRun(tmp.dir, &.{ "a.md", "./a.md", "a.md" }, "", .{ .code = 1, .stdout = "", .stderr = "a.md: 1 error(s)\n" });
+    try expectRun(
+        tmp.dir,
+        &.{ "a.md", "./a.md", "a.md" },
+        "",
+        .{ .code = 1, .stdout = "", .stderr = "a.md: 1 error(s)\n" },
+    );
 }
 
 test "- checks standard input, reported as -" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try expectRun(tmp.dir, &.{"-"}, "A. B.\n", .{ .code = 1, .stdout = "", .stderr = "-: 1 error(s)\n" });
+    try expectRun(
+        tmp.dir,
+        &.{"-"},
+        "A. B.\n",
+        .{ .code = 1, .stdout = "", .stderr = "-: 1 error(s)\n" },
+    );
 }
 
 test "--fix - writes the fixed text to stdout" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try expectRun(tmp.dir, &.{ "--fix", "-" }, "A. B.\r\n", .{ .code = 1, .stdout = "A.\r\nB.\r\n", .stderr = "" });
+    try expectRun(
+        tmp.dir,
+        &.{ "--fix", "-" },
+        "A. B.\r\n",
+        .{ .code = 1, .stdout = "A.\r\nB.\r\n", .stderr = "" },
+    );
     // Unchanged text is still written, so the output is always the whole file.
-    try expectRun(tmp.dir, &.{ "--fix", "-" }, "A.\nB.\n", .{ .code = 0, .stdout = "A.\nB.\n", .stderr = "" });
-    try expectRun(tmp.dir, &.{ "--fix", "--in-place", "-" }, "A. B.\n", .{ .code = 1, .stdout = "A.\nB.\n", .stderr = "" });
+    try expectRun(
+        tmp.dir,
+        &.{ "--fix", "-" },
+        "A.\nB.\n",
+        .{ .code = 0, .stdout = "A.\nB.\n", .stderr = "" },
+    );
+    try expectRun(
+        tmp.dir,
+        &.{ "--fix", "--in-place", "-" },
+        "A. B.\n",
+        .{ .code = 1, .stdout = "A.\nB.\n", .stderr = "" },
+    );
 }
 
 test "./- is a file named -, not standard input" {
@@ -186,7 +261,12 @@ test "./- is a file named -, not standard input" {
         .stdout = "",
         .stderr = "./-: 1 error(s)\n-: 0 error(s)\n",
     });
-    try expectRun(tmp.dir, &.{ "--fix", "./-" }, "", .{ .code = 1, .stdout = "", .stderr = "" });
+    try expectRun(
+        tmp.dir,
+        &.{ "--fix", "./-" },
+        "",
+        .{ .code = 1, .stdout = "", .stderr = "" },
+    );
     try expectContents(tmp.dir, "-", "A.\nB.\n");
 }
 
@@ -199,7 +279,10 @@ test "a file that can't be read fails, even with --exit-zero" {
         try expectRun(tmp.dir, &.{ flag, "missing.md", "a.md" }, "", .{
             .code = 1,
             .stdout = "",
-            .stderr = if (std.mem.eql(u8, flag, "--fix")) "missing.md: FileNotFound\n" else "missing.md: FileNotFound\na.md: 0 error(s)\n",
+            .stderr = if (std.mem.eql(u8, flag, "--fix"))
+                "missing.md: FileNotFound\n"
+            else
+                "missing.md: FileNotFound\na.md: 0 error(s)\n",
         });
     }
 }
@@ -209,18 +292,47 @@ test "--max-size-mib rejects a larger file" {
     defer tmp.cleanup();
     try tmp.dir.writeFile(io, .{ .sub_path = "a.md", .data = "A. B.\n" });
 
-    try expectRun(tmp.dir, &.{ "--max-size-mib", "0", "a.md" }, "", .{ .code = 1, .stdout = "", .stderr = "a.md: StreamTooLong\n" });
-    try expectRun(tmp.dir, &.{ "--max-size-mib", "0", "--fix", "-" }, "A. B.\n", .{ .code = 1, .stdout = "", .stderr = "-: StreamTooLong\n" });
+    try expectRun(
+        tmp.dir,
+        &.{ "--max-size-mib", "0", "a.md" },
+        "",
+        .{ .code = 1, .stdout = "", .stderr = "a.md: StreamTooLong\n" },
+    );
+    try expectRun(
+        tmp.dir,
+        &.{ "--max-size-mib", "0", "--fix", "-" },
+        "A. B.\n",
+        .{ .code = 1, .stdout = "", .stderr = "-: StreamTooLong\n" },
+    );
 }
 
 test "invalid arguments exit 2" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try expectRun(tmp.dir, &.{ "--bogus", "a.md" }, "", .{ .code = 2, .stdout = "", .stderr = "unknown flag: --bogus\n" });
-    try expectRun(tmp.dir, &.{ "--in-place", "a.md" }, "", .{ .code = 2, .stdout = "", .stderr = "--in-place requires --fix\n" });
-    try expectRun(tmp.dir, &.{ "a.md", "--max-size-mib" }, "", .{ .code = 2, .stdout = "", .stderr = "--max-size-mib requires a value\n" });
-    try expectRun(tmp.dir, &.{ "--max-size-mib", "18446744073709551615", "a.md" }, "", .{
+    try expectRun(
+        tmp.dir,
+        &.{ "--bogus", "a.md" },
+        "",
+        .{ .code = 2, .stdout = "", .stderr = "unknown flag: --bogus\n" },
+    );
+    try expectRun(
+        tmp.dir,
+        &.{ "--in-place", "a.md" },
+        "",
+        .{ .code = 2, .stdout = "", .stderr = "--in-place requires --fix\n" },
+    );
+    try expectRun(
+        tmp.dir,
+        &.{ "a.md", "--max-size-mib" },
+        "",
+        .{ .code = 2, .stdout = "", .stderr = "--max-size-mib requires a value\n" },
+    );
+    try expectRun(tmp.dir, &.{
+        "--max-size-mib",
+        "18446744073709551615",
+        "a.md",
+    }, "", .{
         .code = 2,
         .stdout = "",
         .stderr = "--max-size-mib: value too large: 18446744073709551615\n",

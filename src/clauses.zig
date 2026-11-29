@@ -329,7 +329,11 @@ fn skipClosers(text: []const u8, pos: usize) usize {
 /// `end == text.len` means the break candidate sits at the end of this text
 /// node; the caller must decide (based on what follows in the tree) whether
 /// there is more content on the same logical line before acting on it.
-pub fn findBoundaries(allocator: std.mem.Allocator, text: []const u8, out: *std.ArrayListUnmanaged(Boundary)) !void {
+pub fn findBoundaries(
+    allocator: std.mem.Allocator,
+    text: []const u8,
+    out: *std.ArrayListUnmanaged(Boundary),
+) !void {
     var i: usize = 0;
     while (i < text.len) {
         const c = text[i];
@@ -366,8 +370,11 @@ pub fn findBoundaries(allocator: std.mem.Allocator, text: []const u8, out: *std.
             },
             ':' => {
                 const prev_is_digit = i > 0 and std.ascii.isDigit(text[i - 1]);
-                const next_is_digit = i + 1 < text.len and std.ascii.isDigit(text[i + 1]);
-                if (!prev_is_digit and !next_is_digit and i + 1 < text.len and text[i + 1] == ' ') {
+                const next_is_digit =
+                    i + 1 < text.len and std.ascii.isDigit(text[i + 1]);
+                if (!prev_is_digit and !next_is_digit and
+                    i + 1 < text.len and text[i + 1] == ' ')
+                {
                     var end = i + 1;
                     while (end < text.len and text[end] == ' ') end += 1;
                     try out.append(allocator, .{ .start = i + 1, .end = end });
@@ -389,7 +396,10 @@ fn expectBoundaries(text: []const u8, expected: []const Boundary) !void {
 }
 
 test "sentence end splits" {
-    try expectBoundaries("First clause. Second clause.", &.{.{ .start = 13, .end = 14 }});
+    try expectBoundaries(
+        "First clause. Second clause.",
+        &.{.{ .start = 13, .end = 14 }},
+    );
 }
 
 test "no split without following content" {
@@ -434,7 +444,10 @@ test "number abbreviation only suppresses when followed by a number" {
 }
 
 test "question or exclamation mark after an abbreviation still splits" {
-    try expectBoundaries("Did you meet the prof? He was great.", &.{.{ .start = 22, .end = 23 }});
+    try expectBoundaries(
+        "Did you meet the prof? He was great.",
+        &.{.{ .start = 22, .end = 23 }},
+    );
     try expectBoundaries("Ask Dr! She knows.", &.{.{ .start = 7, .end = 8 }});
     try expectBoundaries("Is it No? 5 people said so.", &.{.{ .start = 9, .end = 10 }});
 }
@@ -444,11 +457,17 @@ test "decimal number does not split" {
 }
 
 test "quoted sentence end splits" {
-    try expectBoundaries("He said \"stop.\" Then left.", &.{.{ .start = 15, .end = 16 }});
+    try expectBoundaries(
+        "He said \"stop.\" Then left.",
+        &.{.{ .start = 15, .end = 16 }},
+    );
 }
 
 test "common word in the abbreviation list ends a sentence before a capital" {
-    try expectBoundaries("It is what it is. Next sentence.", &.{.{ .start = 17, .end = 18 }});
+    try expectBoundaries(
+        "It is what it is. Next sentence.",
+        &.{.{ .start = 17, .end = 18 }},
+    );
     try expectBoundaries("Give it to me. Then leave.", &.{.{ .start = 14, .end = 15 }});
 }
 
@@ -458,7 +477,10 @@ test "em dash and ellipsis after a period are not treated as closing quotes" {
 }
 
 test "smart closing quote after sentence end splits" {
-    try expectBoundaries("He said \u{201C}stop.\u{201D} Then left.", &.{.{ .start = 19, .end = 20 }});
+    try expectBoundaries(
+        "He said \u{201C}stop.\u{201D} Then left.",
+        &.{.{ .start = 19, .end = 20 }},
+    );
 }
 
 test "multiple boundaries" {

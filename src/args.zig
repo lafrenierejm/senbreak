@@ -27,12 +27,44 @@ const Flag = struct {
 };
 
 const flags = [_]Flag{
-    .{ .id = .fix, .long = "--fix", .help = "Apply fixes to the given files instead of only reporting errors. Standard input's fixed text is written to standard output." },
-    .{ .id = .in_place, .long = "--in-place", .help = "With --fix, rewrite each file in place instead of replacing it, keeping its owner, hard links, and other metadata. Not crash-safe." },
-    .{ .id = .exit_zero, .long = "--exit-zero", .help = "Exit nonzero only if a file cannot be read or parsed, not because of errors found or changes made." },
-    .{ .id = .no_escape, .long = "--no-escape", .help = "Leave a clause on its line instead of backslash-escaping block syntax it starts with." },
-    .{ .id = .max_size_mib, .long = "--max-size-mib", .help = std.fmt.comptimePrint("Maximum file size to read, in MiB (default: {d}).", .{default_max_size_mib}) },
-    .{ .id = .help, .long = "--help", .short = "-h", .help = "Print this help message and exit." },
+    .{
+        .id = .fix,
+        .long = "--fix",
+        .help = "Apply fixes to the given files instead of only reporting errors. " ++
+            "Standard input's fixed text is written to standard output.",
+    },
+    .{
+        .id = .in_place,
+        .long = "--in-place",
+        .help = "With --fix, rewrite each file in place instead of replacing it, " ++
+            "keeping its owner, hard links, and other metadata. Not crash-safe.",
+    },
+    .{
+        .id = .exit_zero,
+        .long = "--exit-zero",
+        .help = "Exit nonzero only if a file cannot be read or parsed, " ++
+            "not because of errors found or changes made.",
+    },
+    .{
+        .id = .no_escape,
+        .long = "--no-escape",
+        .help = "Leave a clause on its line instead of " ++
+            "backslash-escaping block syntax it starts with.",
+    },
+    .{
+        .id = .max_size_mib,
+        .long = "--max-size-mib",
+        .help = std.fmt.comptimePrint(
+            "Maximum file size to read, in MiB (default: {d}).",
+            .{default_max_size_mib},
+        ),
+    },
+    .{
+        .id = .help,
+        .long = "--help",
+        .short = "-h",
+        .help = "Print this help message and exit.",
+    },
 };
 
 /// Find the `flags` entry whose long or short form matches `arg`, if any.
@@ -47,11 +79,16 @@ fn matchFlag(arg: []const u8) ?Flag {
 }
 
 pub fn printUsage() void {
-    std.debug.print("usage: {s} [options] {s}\n\nA <file> of {s} reads standard input.\n\noptions:\n", .{ program_name, positional_usage, stdin_path });
+    std.debug.print(
+        "usage: {s} [options] {s}\n\n" ++
+            "A <file> of {s} reads standard input.\n\noptions:\n",
+        .{ program_name, positional_usage, stdin_path },
+    );
     for (flags) |flag| {
         if (flag.short) |short| {
             var buf: [32]u8 = undefined;
-            const name = std.fmt.bufPrint(&buf, "{s}, {s}", .{ short, flag.long }) catch unreachable;
+            const name = std.fmt.bufPrint(&buf, "{s}, {s}", .{ short, flag.long }) catch
+                unreachable;
             std.debug.print("  {s: <16} {s}\n", .{ name, flag.help });
         } else {
             std.debug.print("  {s: <16} {s}\n", .{ flag.long, flag.help });
@@ -120,11 +157,19 @@ pub fn parseArgs(allocator: std.mem.Allocator, args: []const []const u8) !ParseO
                     .max_size_mib => {
                         i += 1;
                         if (i >= args.len) {
-                            return .{ .invalid = try std.fmt.allocPrint(allocator, "{s} requires a value", .{flag.long}) };
+                            return .{ .invalid = try std.fmt.allocPrint(
+                                allocator,
+                                "{s} requires a value",
+                                .{flag.long},
+                            ) };
                         }
                         const value = args[i];
                         max_size_mib = std.fmt.parseInt(usize, value, 10) catch {
-                            return .{ .invalid = try std.fmt.allocPrint(allocator, "{s}: invalid MiB count: {s}", .{ flag.long, value }) };
+                            return .{ .invalid = try std.fmt.allocPrint(
+                                allocator,
+                                "{s}: invalid MiB count: {s}",
+                                .{ flag.long, value },
+                            ) };
                         };
                     },
                     .help => return .help,
@@ -132,7 +177,11 @@ pub fn parseArgs(allocator: std.mem.Allocator, args: []const []const u8) !ParseO
                 continue;
             }
             if (arg.len >= 2 and arg[0] == '-') {
-                return .{ .invalid = try std.fmt.allocPrint(allocator, "unknown flag: {s}", .{arg}) };
+                return .{ .invalid = try std.fmt.allocPrint(
+                    allocator,
+                    "unknown flag: {s}",
+                    .{arg},
+                ) };
             }
         }
 
@@ -151,7 +200,14 @@ pub fn parseArgs(allocator: std.mem.Allocator, args: []const []const u8) !ParseO
     // Rather than fixing files the user may only have meant to check.
     if (in_place and !fix) return .{ .invalid = "--in-place requires --fix" };
 
-    return .{ .ok = .{ .fix = fix, .exit_zero = exit_zero, .escape = escape, .in_place = in_place, .max_size_mib = max_size_mib, .paths = try paths.toOwnedSlice(allocator) } };
+    return .{ .ok = .{
+        .fix = fix,
+        .exit_zero = exit_zero,
+        .escape = escape,
+        .in_place = in_place,
+        .max_size_mib = max_size_mib,
+        .paths = try paths.toOwnedSlice(allocator),
+    } };
 }
 
 fn expectOk(args: []const []const u8, expected: Options) !void {
@@ -193,11 +249,17 @@ test "parseArgs: --fix and --max-size-mib" {
 }
 
 test "parseArgs: --exit-zero" {
-    try expectOk(&.{ "--exit-zero", "a.md" }, .{ .exit_zero = true, .paths = &.{"a.md"} });
+    try expectOk(
+        &.{ "--exit-zero", "a.md" },
+        .{ .exit_zero = true, .paths = &.{"a.md"} },
+    );
 }
 
 test "parseArgs: --no-escape turns escaping off" {
-    try expectOk(&.{ "--no-escape", "a.md" }, .{ .escape = false, .paths = &.{"a.md"} });
+    try expectOk(
+        &.{ "--no-escape", "a.md" },
+        .{ .escape = false, .paths = &.{"a.md"} },
+    );
 }
 
 test "parseArgs: --help and -h short-circuit before paths are required" {
@@ -211,7 +273,9 @@ test "parseArgs: no paths is reported separately from a bad flag" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     try std.testing.expect((try parseArgs(arena.allocator(), &.{})) == .missing_paths);
-    try std.testing.expect((try parseArgs(arena.allocator(), &.{"--fix"})) == .missing_paths);
+    try std.testing.expect(
+        (try parseArgs(arena.allocator(), &.{"--fix"})) == .missing_paths,
+    );
 }
 
 test "parseArgs: --max-size-mib requires a value" {
@@ -219,7 +283,10 @@ test "parseArgs: --max-size-mib requires a value" {
 }
 
 test "parseArgs: --max-size-mib rejects a non-numeric value" {
-    try expectInvalid(&.{ "--max-size-mib", "abc" }, "--max-size-mib: invalid MiB count: abc");
+    try expectInvalid(
+        &.{ "--max-size-mib", "abc" },
+        "--max-size-mib: invalid MiB count: abc",
+    );
 }
 
 test "parseArgs: unknown flag is rejected instead of read as a path" {
@@ -237,11 +304,16 @@ test "parseArgs: -- ends flag parsing so a leading-dash path is accepted literal
 test "parseArgs: -- must have following arguments" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    try std.testing.expect((try parseArgs(arena.allocator(), &.{"--"})) == .missing_paths);
+    try std.testing.expect(
+        (try parseArgs(arena.allocator(), &.{"--"})) == .missing_paths,
+    );
 }
 
 test "parseArgs: --in-place with --fix" {
-    try expectOk(&.{ "--in-place", "--fix", "a.md" }, .{ .fix = true, .in_place = true, .paths = &.{"a.md"} });
+    try expectOk(
+        &.{ "--in-place", "--fix", "a.md" },
+        .{ .fix = true, .in_place = true, .paths = &.{"a.md"} },
+    );
 }
 
 test "parseArgs: --in-place without --fix is rejected" {
@@ -250,5 +322,8 @@ test "parseArgs: --in-place without --fix is rejected" {
 
 test "parseArgs: a lone - is a path, before or after --" {
     try expectOk(&.{"-"}, .{ .paths = &.{"-"} });
-    try expectOk(&.{ "--fix", "--", "-", "a.md" }, .{ .fix = true, .paths = &.{ "-", "a.md" } });
+    try expectOk(
+        &.{ "--fix", "--", "-", "a.md" },
+        .{ .fix = true, .paths = &.{ "-", "a.md" } },
+    );
 }
