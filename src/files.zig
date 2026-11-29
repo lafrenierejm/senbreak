@@ -381,7 +381,7 @@ test "dedupeByFile: by file, merges hard links" {
     try expectDeduped(.file, .{ .hard = true }, &.{ "hard.md", "a.md", "b.md" }, &.{ "hard.md", "b.md" });
 }
 
-test "dedupeByFile: by file, merges names differing in case on a case-insensitive file system" {
+test "dedupeByFile: by file, merges case variants on a case-insensitive file system" {
     if (!file_ids_supported) return error.SkipZigTest;
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});

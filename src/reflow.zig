@@ -692,26 +692,26 @@ test "paragraph starting with emphasis does not leak its marker into the prefix"
     );
 }
 
-test "list item paragraph starting with a code span is left alone rather than guessed at" {
+test "list item paragraph starting with a code span is left alone, not guessed at" {
     const source = "- `code` here is a sentence. And another sentence follows.";
     try expectFixed(source, source);
 }
 
-test "paragraph text duplicated in a preceding heading splits the paragraph, not the heading" {
+test "text repeated from a preceding heading splits the paragraph, not the heading" {
     try expectFixed(
         "# Hi. There\n\nHi. There\n",
         "# Hi. There\n\nHi.\nThere\n",
     );
 }
 
-test "paragraph text duplicated in a preceding code block splits the paragraph, not the code" {
+test "text repeated from a preceding code block splits the paragraph, not the code" {
     try expectFixed(
         "```\nA. B\n```\n\nA. B\n",
         "```\nA. B\n```\n\nA.\nB\n",
     );
 }
 
-test "block quote inside a list item blanks the list marker but keeps the quote marker" {
+test "block quote in a list item blanks the list marker but keeps the quote marker" {
     try expectFixed(
         "- > First clause. Second clause.",
         "- > First clause.\n  > Second clause.",
@@ -800,7 +800,7 @@ test "does not split or escape block syntax when escaping is off" {
     try expectFixedWith(.{ .escape = false }, source, source);
 }
 
-test "keeps safe splits in a paragraph that also has an unsafe one when escaping is off" {
+test "with escaping off, keeps safe splits in a paragraph that has an unsafe one" {
     try expectFixedWith(
         .{ .escape = false },
         "First clause. Second clause. # Not a heading",
@@ -815,7 +815,7 @@ test "splits after backslash escapes, at the boundary's position in the source" 
     );
 }
 
-test "escaped text is matched on its own line, not a later line with the same decoded text" {
+test "escaped text is matched on its own line, not a later one that decodes the same" {
     try expectFixed(
         "Lead clause. \\[foo]\nLead clause. [foo]",
         "Lead clause.\n\\[foo]\nLead clause.\n[foo]",
@@ -829,21 +829,21 @@ test "a backslash before a non-punctuation character is literal text" {
     );
 }
 
-test "a link's label repeated in a preceding reference definition splits the link, not the definition" {
+test "a link label repeated in an earlier reference definition splits the link" {
     try expectFixed(
         "[Foo. Next bar]: /url\n\n[Foo. Next bar]",
         "[Foo. Next bar]: /url\n\n[Foo.\nNext bar]",
     );
 }
 
-test "paragraph text found inside a preceding reference definition splits the paragraph" {
+test "text found in a preceding reference definition splits the paragraph" {
     try expectFixed(
         "[Foo. Bar]: /url\n\nFoo. Bar",
         "[Foo. Bar]: /url\n\nFoo.\nBar",
     );
 }
 
-test "paragraph text found inside an earlier paragraph's multi-line code span splits the later paragraph" {
+test "text found in an earlier multi-line code span splits the later paragraph" {
     try expectFixed(
         "One. `code\nTwo. x`\n\nTwo. x",
         "One.\n`code\nTwo. x`\n\nTwo.\nx",

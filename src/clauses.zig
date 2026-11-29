@@ -405,7 +405,7 @@ test "colon splits but not a time" {
     try expectBoundaries("It is 3:00 now.", &.{});
 }
 
-test "comma with coordinating conjunction does not split (avoids Oxford-comma false positives)" {
+test "comma before a coordinating conjunction does not split (Oxford commas)" {
     try expectBoundaries("This is one clause, and this is another.", &.{});
 }
 
@@ -447,7 +447,7 @@ test "quoted sentence end splits" {
     try expectBoundaries("He said \"stop.\" Then left.", &.{.{ .start = 15, .end = 16 }});
 }
 
-test "common word in the abbreviation list still ends a sentence before a capitalized word" {
+test "common word in the abbreviation list ends a sentence before a capital" {
     try expectBoundaries("It is what it is. Next sentence.", &.{.{ .start = 17, .end = 18 }});
     try expectBoundaries("Give it to me. Then leave.", &.{.{ .start = 14, .end = 15 }});
 }
