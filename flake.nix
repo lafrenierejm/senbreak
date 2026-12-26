@@ -168,10 +168,7 @@
               nixfmt.enable = true;
               prettier.enable = true;
               shellcheck.enable = true;
-              shfmt = {
-                enable = true;
-                useEditorConfig = true;
-              };
+              shfmt.enable = true;
               zig.enable = true;
             };
           };
